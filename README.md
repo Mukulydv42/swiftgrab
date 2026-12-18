@@ -161,16 +161,19 @@ browser.
 SwiftGrab updates **itself and the browser extension together** —
 no more manual extension reloads. Settings → **Updates**:
 
-- **Update source**: paste a manifest URL once. Empty (the
-  default) means the updater is idle and fetches nothing.
+- **Update source**: defaults to the official releases
+  (`https://github.com/Mukulydv42/swiftgrab/releases/latest/download/manifest.json`),
+  so fresh installs update with zero setup. Paste your own
+  manifest URL to override it, or clear the field to make the
+  updater idle (nothing fetched) — a cleared field stays cleared.
 - **Check for updates** → release notes appear → **Download
   update** (SHA-256 verified, refused on mismatch) → **Install &
   restart**. Settings, history, your API token and downloads are
   preserved; the previous version is backed up in the install
   folder (`.backup-<version>-…`) and **Restore previous version**
   rolls back. Every step is logged to `update.log`.
-- **Check automatically**: daily check when a source is set;
-  never installs by itself.
+- **Check automatically**: on by default, daily check against
+  the update source; never installs by itself.
 - **Install from file**: pick a `swiftgrab-update-*.zip` from disk
   instead of a URL (same allowlist/zip-slip protections).
 - The **extension refreshes itself**: it compares its version
@@ -198,10 +201,10 @@ release for you.
    `git init && git add . && git commit -m "SwiftGrab" &&
    git branch -M main && git remote add origin
    https://github.com/YOU/swiftgrab.git && git push -u origin main`
-2. In the app, Settings → **Update source**, paste (once, on your
-   install and each friend's):
-   `https://github.com/YOU/swiftgrab/releases/latest/download/manifest.json`
-   — it always resolves to the newest release.
+2. Nothing to configure in the app: the update source is embedded
+   (`DEFAULT_UPDATE_URL` in `updater.py`, pointing at
+   `Mukulydv42/swiftgrab` releases) and always resolves to the
+   newest release. Forking? Change that one constant to your repo.
 
 **Every release after that**
 
@@ -228,8 +231,8 @@ your own Windows PC, and `MAKE-RELEASE.bat --include-exe` builds
 the updater package + manifest for upload anywhere over HTTPS.
 
 Friends on v1.5.0 or older install the current setup once (the
-updater arrives with it), set the source URL, and never manually
-reload the extension again.
+updater arrives with it, source already embedded) and never
+manually reload the extension again.
 
 
 ## Troubleshooting

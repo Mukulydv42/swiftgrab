@@ -44,8 +44,9 @@ No CORS headers are sent, Host must be loopback (anti DNS-rebinding),
 POSTs must be application/json, and cross-site Origins are rejected —
 a visited website cannot drive the local API.
 
-Updater (v1.6.0, updater.py): manifest URL in Settings (empty =
-idle), SHA-256-verified package, allowlisted file replacement,
+Updater (v1.6.0, updater.py): manifest URL defaults to the
+official GitHub Releases source (Settings can override, or clear
+it to go idle), SHA-256-verified package, allowlisted replacement,
 settings/token preserved, backup + rollback, extension reloads
 itself when /ping reports a newer app. See README "Updates".
 """
@@ -66,7 +67,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from engine import (VERSION, BlockedURLError, DownloadManager, human_size,
                     human_time, validate_public_url)
-from updater import (MAX_PACKAGE_BYTES, UpdateError, apply_staged,
+from updater import (DEFAULT_UPDATE_URL, MAX_PACKAGE_BYTES, UpdateError,
+                     apply_staged,
                      audit_log, check_manifest, download_package,
                      fetch_manifest, is_newer, latest_backup, rollback,
                      sha256_file, stage_package, validate_update_url)
@@ -192,8 +194,12 @@ class SwiftGrab:
         # Explicit opt-in only: allow loopback/LAN download targets
         # (audit H3 override; also used by the test suite).
         self.allow_private_urls = False
-        # Updater (v1.6.0): empty URL = idle, nothing fetched.
-        self.update_url = ""
+        # Updater (v1.6.0): defaults to the official release source
+        # so fresh installs update out of the box. A user-set URL
+        # wins; explicitly clearing it in Settings sets
+        # update_url_cleared and makes the updater idle.
+        self.update_url = DEFAULT_UPDATE_URL
+        self.update_url_cleared = False
         self.update_auto_check = True
         self._update = {"status": "idle", "message": "",
                         "available": None, "staged": None,
@@ -235,9 +241,14 @@ class SwiftGrab:
         self.cookie_browser = set_cookie_browser(
             data.get("cookie_browser", "auto"))
         self.allow_private_urls = bool(data.get("allow_private_urls"))
+        self.update_url_cleared = bool(data.get("update_url_cleared"))
         url = str(data.get("update_url") or "").strip()
         try:
-            self.update_url = validate_update_url(url) if url else ""
+            # User-set URL wins; empty + not explicitly cleared
+            # (fresh install, or a pre-v1.7.1 settings file that
+            # merely saved "") falls back to the official source.
+            self.update_url = validate_update_url(url) if url else (
+                "" if self.update_url_cleared else DEFAULT_UPDATE_URL)
         except UpdateError:
             self.update_url = ""
         self.update_auto_check = data.get("update_auto_check", True) \
@@ -413,6 +424,10 @@ class SwiftGrab:
             except UpdateError as exc:
                 return {"ok": False, "error": str(exc),
                         "settings": self.settings()}
+            # Explicit clear is respected across restarts (the
+            # embedded default must not re-force itself); setting
+            # any URL un-clears.
+            self.update_url_cleared = not self.update_url
             if not self.update_url:
                 self._update.update(status="idle", available=None,
                                     message="")
@@ -432,6 +447,7 @@ class SwiftGrab:
                 "cookie_browser": self.cookie_browser,
                 "allow_private_urls": self.allow_private_urls,
                 "update_url": self.update_url,
+                "update_url_cleared": self.update_url_cleared,
                 "update_auto_check": self.update_auto_check,
                 "version": VERSION}
 

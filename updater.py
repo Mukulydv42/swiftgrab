@@ -3,9 +3,11 @@
 SwiftGrab — built-in updater (v1.6.0).
 
 Secure-by-default design:
-- The update source is a manifest URL the user sets in Settings
-  (empty by default = updater idle, nothing is fetched). A local
-  update .zip can also be picked in Settings.
+- The update source defaults to the official GitHub Releases
+  manifest (DEFAULT_UPDATE_URL below), so fresh installs update
+  out of the box. The user can override it in Settings, or clear
+  it to make the updater idle (nothing fetched). A local update
+  .zip can also be picked in Settings.
 - Manifest JSON: {version, notes, package_url, sha256, min_version?}
 - HTTPS only for manifest and package (plain http allowed only for
   localhost, for testing). Redirects are re-validated, so an https
@@ -48,6 +50,14 @@ MAX_PACKAGE_BYTES = 500 * 1024 * 1024   # exe update packages are big
 MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024
 MAX_PACKAGE_FILES = 2000
 METADATA_NAME = "swiftgrab-update.json"   # inside the update zip
+
+# Official update source, embedded so fresh installs update with
+# zero setup. A user-set Settings URL wins over this; explicitly
+# clearing the field in Settings disables it (app.py tracks that
+# with the "update_url_cleared" settings flag).
+DEFAULT_UPDATE_URL = (
+    "https://github.com/Mukulydv42/swiftgrab"
+    "/releases/latest/download/manifest.json")
 
 # The only paths an update package may replace (posix-style,
 # relative to the install folder). Anything else in the zip is

@@ -282,17 +282,39 @@ print("app API: check/download/local/apply gating")
 with tempfile.TemporaryDirectory() as td:
     settings_file = os.path.join(td, "settings.json")
     app = appmod.SwiftGrab(settings_file=settings_file)
-    check("updater idle by default", app.update_url == ""
+    check("official source embedded by default",
+          app.update_url == updater.DEFAULT_UPDATE_URL
+          and app.update_state()["source_set"] is True)
+    check("auto-check on by default",
+          app.update_auto_check is True
+          and app.settings()["update_auto_check"] is True)
+    r = app.update_settings({"update_url": ""})
+    check("explicit clear makes updater idle", r["ok"] is True
+          and app.update_url == ""
           and app.update_state()["source_set"] is False)
+    app = appmod.SwiftGrab(settings_file=settings_file)
+    check("explicit clear survives restart (not re-forced)",
+          app.update_url == "")
     r = app.check_updates()
     check("check with no source explains", r["ok"] is False
           and "No update source" in r["error"])
+    # Pre-v1.7.1 settings that merely saved "" (never cleared in
+    # the UI) still pick up the embedded default.
+    legacy_file = os.path.join(td, "legacy-settings.json")
+    with open(legacy_file, "w", encoding="utf-8") as fh:
+        json.dump({"update_url": ""}, fh)
+    legacy = appmod.SwiftGrab(settings_file=legacy_file)
+    check("legacy empty source gets embedded default",
+          legacy.update_url == updater.DEFAULT_UPDATE_URL)
     r = app.update_settings({"update_url": "http://example.com/m.json"})
     check("http source rejected in settings", r["ok"] is False)
     r = app.update_settings(
         {"update_url": "https://example.com/manifest.json"})
     check("https source saved", r["ok"] is True
           and app.settings()["update_url"].startswith("https"))
+    app = appmod.SwiftGrab(settings_file=settings_file)
+    check("user-set source wins over default after restart",
+          app.update_url == "https://example.com/manifest.json")
     check("token not in settings payload",
           "api_token" not in app.settings())
     check("update state in /api/state", "update" in app.state()
