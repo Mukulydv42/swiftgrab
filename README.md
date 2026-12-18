@@ -6,12 +6,33 @@
 > installer imports your old settings/token/history and removes
 > the old Muse DM install, shortcuts and host registration.
 
-An IDM-style download manager for files **and videos**, built in Python.
+A fast, clean download manager for files **and videos**, built in Python.
 Paste a direct file link *or* a video page URL (YouTube, Pinterest,
 Vimeo, Instagram, X, TikTok, and ~1,800 other sites via yt-dlp),
 pick a quality, and download — no messy third-party downloader sites.
 
-## Quick start (Windows — one click)
+## Download & install (Windows)
+
+👉 **[Download SwiftGrab-Setup.exe](https://github.com/Mukulydv42/swiftgrab/releases/latest/download/SwiftGrab-Setup.exe)**
+(always the latest version, ~90 MB)
+
+Install (2 minutes):
+
+1. Run **SwiftGrab-Setup.exe**. If Windows shows a blue SmartScreen
+   warning, click **More info → Run anyway** (the installer is
+   unsigned — normal for indie apps).
+2. After install, a guide page opens. Follow it to add the browser
+   extension: turn on **Developer mode → Load unpacked** → select
+   the extension folder it shows you. Works on Chrome, Edge and
+   Brave. (The extension is inside the installer — no separate
+   download.)
+3. Restart your browser. Done — hover any video and click the
+   **Download** button on it, pick a quality, and it downloads.
+
+Updates are built in: SwiftGrab checks for new versions itself and
+updates in one click, so you always have the newest version.
+
+## Quick start from source (Windows — one click)
 
 1. Unzip somewhere permanent (e.g. Documents) — **not** inside the zip.
 2. Double-click **`SETUP.bat`**. It does everything: installs Python
@@ -25,7 +46,7 @@ pick a quality, and download — no messy third-party downloader sites.
    (path shown with a Copy button). Restart Chrome. Done — hover any
    video and click **Download**.
 
-## Share with friends (IDM-style installer)
+## Share with friends
 
 Double-click **`BUILD-INSTALLER.bat`** once on a Windows PC. It
 installs whatever build tools are missing (Python, PyInstaller,
@@ -34,8 +55,8 @@ and produces **one file**:
 
     installer\Output\SwiftGrab-Setup.exe
 
-Send friends that single file. Running it installs SwiftGrab like
-IDM: app in the Start Menu + desktop shortcut (native window with
+Send friends that single file. Running it installs SwiftGrab:
+app in the Start Menu + desktop shortcut (native window with
 full download history, tray icon, engine auto-starts at login and
 whenever the extension needs it), then a guide page walks them
 through adding the browser extension (Chrome/Edge/Brave,
@@ -102,7 +123,7 @@ downloads still work but fall back to combined single-file formats
 - Add URL auto-detects video pages vs direct files.
 - Clear errors for unsupported or DRM-protected content.
 
-**Browser extension (Chrome / Edge) — extension-first, IDM-style**
+**Browser extension (Chrome / Edge) — extension-first**
 
 Hover any playing video and a floating **Download** pill appears on it
 (top-right, fades when you move away). Right-click menus and the
@@ -265,7 +286,7 @@ manually reload the extension again.
 - **Extension button says run one-time setup:** run `SETUP.bat` from
   the unzipped folder (not inside the zip), then restart Chrome.
 
-## Limitations vs IDM
+## Limitations
 
 - **No DRM bypass.** Netflix/Prime/Spotify-style protected content
   cannot be downloaded; the app says so plainly.
