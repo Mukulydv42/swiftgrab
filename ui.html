@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="swiftgrab-token" content="__SWIFTGRAB_TOKEN__">
+<title>SwiftGrab — Downloads</title>
+<link rel="icon" type="image/png" href="/logo.png">
+<style>
+  :root{
+    --blue:#0071e3; --blue-hover:#0077ed; --green:#30d158; --red:#ff3b30;
+    --orange:#ff9f0a; --gray:#86868b;
+    --bg:#f5f5f7; --card:#ffffff; --text:#1d1d1f; --secondary:#6e6e73;
+    --separator:rgba(0,0,0,.08); --fill:rgba(120,120,128,.12);
+    --fill-strong:rgba(120,120,128,.2);
+    --sidebar:rgba(246,246,248,.72);
+    --shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.06);
+    --sheet-shadow:0 24px 70px rgba(0,0,0,.28);
+    --radius:12px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --secondary:#98989f;
+      --separator:rgba(255,255,255,.1); --fill:rgba(120,120,128,.24);
+      --fill-strong:rgba(120,120,128,.36);
+      --sidebar:rgba(28,28,30,.72);
+      --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --secondary:#98989f;
+    --separator:rgba(255,255,255,.1); --fill:rgba(120,120,128,.24);
+    --fill-strong:rgba(120,120,128,.36);
+    --sidebar:rgba(28,28,30,.72);
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",
+      "Helvetica Neue",Helvetica,Arial,sans-serif;
+    background:var(--bg); color:var(--text);
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+    display:flex; overflow:hidden;
+  }
+  button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  input{font:inherit;color:inherit}
+  ::selection{background:rgba(0,113,227,.25)}
+
+  /* ---------- Sidebar (frosted glass) ---------- */
+  aside{
+    width:248px;flex:0 0 248px;height:100%;padding:22px 14px 16px;
+    background:var(--sidebar);
+    -webkit-backdrop-filter:saturate(180%) blur(20px);
+    backdrop-filter:saturate(180%) blur(20px);
+    border-right:1px solid var(--separator);
+    display:flex;flex-direction:column;gap:4px;z-index:5;
+  }
+  .brand{display:flex;align-items:center;gap:10px;padding:2px 10px 18px}
+  .brand .mark{width:36px;height:36px;border-radius:9px;flex:0 0 36px;
+    box-shadow:0 4px 12px rgba(0,113,227,.25)}
+  .brand h1{font-size:17px;font-weight:700;letter-spacing:-.02em}
+  .brand p{font-size:11.5px;color:var(--secondary);margin-top:1px}
+  .nav-label{font-size:11px;font-weight:600;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--gray);padding:14px 10px 5px}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+    padding:7px 10px;border-radius:8px;font-size:14px;font-weight:500;
+    transition:background .15s ease;
+  }
+  .nav-item svg{color:var(--blue);flex:0 0 auto}
+  .nav-item:hover{background:var(--fill)}
+  .nav-item.active{background:var(--blue);color:#fff}
+  .nav-item.active svg{color:#fff}
+  .nav-item .count{margin-left:auto;font-size:12px;color:var(--secondary);
+    background:var(--fill);border-radius:99px;padding:1px 7px;font-weight:600}
+  .nav-item.active .count{background:rgba(255,255,255,.25);color:#fff}
+  .side-foot{margin-top:auto;padding:12px 10px 2px;border-top:1px solid var(--separator);
+    font-size:12px;color:var(--secondary);line-height:1.55}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;
+    background:var(--green);margin-right:6px;vertical-align:1px;
+    box-shadow:0 0 0 3px rgba(48,209,88,.18)}
+
+  /* ---------- Main ---------- */
+  main{flex:1;height:100%;overflow-y:auto;padding:34px 40px 48px}
+  .wrap{max-width:880px;margin:0 auto}
+  .large-title{font-size:34px;font-weight:700;letter-spacing:-.022em}
+  .subtitle{color:var(--secondary);font-size:15px;margin-top:4px}
+
+  .addbar{
+    margin-top:24px;background:var(--card);border-radius:16px;
+    box-shadow:var(--shadow);padding:10px;display:flex;gap:8px;align-items:center;
+  }
+  .addbar .field{
+    flex:1;display:flex;align-items:center;gap:8px;background:var(--fill);
+    border-radius:10px;padding:0 12px;height:40px;
+    transition:box-shadow .15s ease;
+  }
+  .addbar .field:focus-within{box-shadow:0 0 0 3.5px rgba(0,113,227,.35)}
+  .addbar .field svg{color:var(--gray);flex:0 0 auto}
+  .addbar input{flex:1;border:none;outline:none;background:transparent;
+    font-size:15px;min-width:0}
+  .addbar input::placeholder{color:var(--gray)}
+  .btn{
+    height:40px;padding:0 18px;border-radius:99px;font-size:15px;font-weight:600;
+    display:inline-flex;align-items:center;gap:7px;white-space:nowrap;
+    transition:background .15s ease,transform .1s ease,opacity .15s ease;
+  }
+  .btn:active{transform:scale(.97)}
+  .btn-primary{background:var(--blue);color:#fff}
+  .btn-primary:hover{background:var(--blue-hover)}
+  .btn-tinted{background:rgba(0,113,227,.12);color:var(--blue)}
+  .btn-tinted:hover{background:rgba(0,113,227,.2)}
+  .btn:disabled{opacity:.45;cursor:default;transform:none}
+
+  /* Segmented control */
+  .segmented{
+    margin:26px auto 0;display:flex;width:fit-content;background:var(--fill);
+    border-radius:10px;padding:2px;position:relative;
+  }
+  .segmented button{
+    position:relative;z-index:1;padding:5px 22px;font-size:13.5px;font-weight:500;
+    border-radius:8px;color:var(--text);transition:color .2s ease;
+  }
+  .segmented .thumb{
+    position:absolute;top:2px;bottom:2px;border-radius:8px;background:var(--card);
+    box-shadow:0 3px 8px rgba(0,0,0,.12),0 1px 2px rgba(0,0,0,.08);
+    transition:left .28s cubic-bezier(.32,.72,.24,1),width .28s cubic-bezier(.32,.72,.24,1);
+  }
+
+  /* Download rows */
+  #list{margin-top:18px;display:flex;flex-direction:column;gap:10px}
+  .row{
+    background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);
+    padding:14px 16px;display:flex;gap:14px;align-items:center;
+    animation:rowIn .35s cubic-bezier(.32,.72,.24,1) both;
+  }
+  @keyframes rowIn{from{opacity:0;transform:translateY(8px) scale(.995)}
+                   to{opacity:1;transform:none}}
+  .file-icon{
+    width:46px;height:46px;border-radius:11px;flex:0 0 46px;color:#fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:1px;box-shadow:inset 0 1px 0 rgba(255,255,255,.3);
+  }
+  .file-icon .ext{font-size:9px;font-weight:700;letter-spacing:.08em;
+    text-transform:uppercase;opacity:.92}
+  .row .meta{flex:1;min-width:0}
+  .row .name{font-size:15px;font-weight:600;letter-spacing:-.01em;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .detail{font-size:12.5px;color:var(--secondary);margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-variant-numeric:tabular-nums}
+  .row .detail .err{color:var(--red)}
+  .row .detail .done{color:var(--green);font-weight:600}
+  .bar{height:5px;border-radius:99px;background:var(--fill);margin-top:9px;
+    overflow:hidden}
+  .bar i{display:block;height:100%;width:0;border-radius:99px;
+    background:var(--blue);transition:width .5s linear}
+  .bar.complete i{background:var(--green)}
+  .bar.paused i{background:var(--orange)}
+  .bar.error i{background:var(--red)}
+  .bar.indeterminate i{width:38%!important;animation:slide 1.2s ease-in-out infinite}
+  @keyframes slide{0%{margin-left:-38%}100%{margin-left:100%}}
+  .row .actions{display:flex;gap:6px;flex:0 0 auto}
+  .icon-btn{
+    width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+    background:var(--fill);color:var(--blue);
+    transition:background .15s ease,transform .1s ease;
+  }
+  .icon-btn:hover{background:var(--fill-strong)}
+  .icon-btn:active{transform:scale(.92)}
+  .icon-btn.danger{color:var(--red)}
+  .icon-btn[hidden]{display:none}
+
+  .empty{text-align:center;padding:70px 20px;color:var(--secondary);
+    animation:rowIn .4s ease both}
+  .empty .glyph{width:72px;height:72px;margin:0 auto 16px;border-radius:20px;
+    background:var(--fill);display:grid;place-items:center;color:var(--gray)}
+  .empty h2{font-size:20px;font-weight:700;color:var(--text);letter-spacing:-.02em}
+  .empty p{font-size:14px;margin-top:6px;line-height:1.55}
+
+  /* Settings grouped list */
+  .group{margin-top:22px;background:var(--card);border-radius:var(--radius);
+    box-shadow:var(--shadow);overflow:hidden}
+  .group h3{font-size:12px;font-weight:600;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--gray);padding:16px 18px 4px}
+  .setting{display:flex;align-items:center;gap:14px;padding:13px 18px}
+  .setting + .setting{border-top:1px solid var(--separator)}
+  .setting .s-label{flex:1}
+  .setting .s-label b{font-size:15px;font-weight:500;display:block}
+  .setting .s-label span{font-size:12.5px;color:var(--secondary)}
+  .setting input[type=text],.setting input[type=number]{
+    background:var(--fill);border:none;outline:none;border-radius:8px;
+    padding:8px 11px;font-size:14px;text-align:right;
+    transition:box-shadow .15s ease;
+  }
+  .setting input:focus{box-shadow:0 0 0 3.5px rgba(0,113,227,.35)}
+  .setting select{
+    background:var(--fill);border:none;outline:none;border-radius:8px;
+    padding:8px 11px;font-size:14px;color:var(--text);cursor:pointer;
+    transition:box-shadow .15s ease;
+  }
+  .setting select:focus{box-shadow:0 0 0 3.5px rgba(0,113,227,.35)}
+  .setting input[type=text]{width:320px;text-align:left}
+  .setting input[type=number]{width:74px}
+  .stepper{display:flex;align-items:center;gap:2px;background:var(--fill);
+    border-radius:9px;padding:2px}
+  .stepper button{width:30px;height:28px;border-radius:7px;font-size:17px;
+    color:var(--blue);display:grid;place-items:center}
+  .stepper button:hover{background:var(--card)}
+  .stepper output{min-width:34px;text-align:center;font-size:14px;
+    font-weight:600;font-variant-numeric:tabular-nums}
+  .setting .btn{height:36px;font-size:14px;padding:0 16px}
+  .update-notes{white-space:pre-wrap;font-size:13.5px;line-height:1.55;
+    color:var(--secondary);background:var(--fill);border-radius:10px;
+    padding:12px 14px;margin:0 18px 14px}
+  .update-status{font-size:13.5px;font-weight:600;text-align:right}
+  .update-status.err{color:var(--red)}
+  .update-status.ok{color:var(--green)}
+  input[type=file].hidden-file{display:none}
+
+  /* Sheet (quality picker / dialogs) */
+  .scrim{
+    position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:40;
+    -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+    display:grid;place-items:center;padding:24px;
+    opacity:0;pointer-events:none;transition:opacity .25s ease;
+  }
+  .scrim.show{opacity:1;pointer-events:auto}
+  .sheet{
+    width:min(460px,100%);max-height:86vh;overflow-y:auto;background:var(--card);
+    border-radius:20px;box-shadow:var(--sheet-shadow);padding:26px 26px 20px;
+    transform:translateY(26px) scale(.97);opacity:0;
+    transition:transform .34s cubic-bezier(.32,.72,.24,1),opacity .25s ease;
+  }
+  .scrim.show .sheet{transform:none;opacity:1}
+  .sheet .grabber{width:38px;height:5px;border-radius:99px;
+    background:var(--fill-strong);margin:-8px auto 16px}
+  .sheet h2{font-size:19px;font-weight:700;letter-spacing:-.02em;line-height:1.3}
+  .sheet .sub{color:var(--secondary);font-size:13.5px;margin-top:4px}
+  .options{margin-top:18px;border-radius:12px;overflow:hidden;
+    background:var(--fill)}
+  .option{
+    width:100%;display:flex;align-items:center;gap:10px;text-align:left;
+    padding:12px 14px;font-size:15px;transition:background .12s ease;
+  }
+  .option + .option{border-top:1px solid var(--separator)}
+  .option:hover{background:var(--fill-strong)}
+  .option .check{width:22px;height:22px;border-radius:50%;flex:0 0 22px;
+    border:1.5px solid var(--fill-strong);display:grid;place-items:center;
+    color:#fff;transition:background .15s ease,border-color .15s ease}
+  .option.selected .check{background:var(--blue);border-color:var(--blue)}
+  .option .check svg{opacity:0;transform:scale(.5);transition:.15s ease}
+  .option.selected .check svg{opacity:1;transform:none}
+  .option .o-size{margin-left:auto;color:var(--secondary);font-size:13px;
+    font-variant-numeric:tabular-nums}
+  .sheet .sheet-actions{display:flex;gap:10px;margin-top:20px}
+  .sheet .sheet-actions .btn{flex:1;justify-content:center;height:46px;
+    font-size:16px;border-radius:12px}
+  .btn-gray{background:var(--fill);color:var(--text)}
+  .btn-gray:hover{background:var(--fill-strong)}
+  .spinner{width:34px;height:34px;margin:8px auto 14px;border-radius:50%;
+    border:3.5px solid var(--fill-strong);border-top-color:var(--blue);
+    animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* Toast */
+  #toast{
+    position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);
+    background:rgba(40,40,42,.88);color:#fff;font-size:14px;font-weight:500;
+    padding:11px 20px;border-radius:99px;z-index:60;opacity:0;pointer-events:none;
+    -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+    transition:opacity .25s ease,transform .3s cubic-bezier(.32,.72,.24,1);
+    max-width:min(560px,90vw);text-align:center;
+  }
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+
+  @media (max-width:760px){
+    aside{display:none}
+    main{padding:24px 18px 40px}
+    .setting input[type=text]{width:180px}
+  }
+</style>
+</head>
+<body>
+
+<aside>
+  <div class="brand">
+    <img class="mark" src="/logo.png" alt="SwiftGrab logo">
+    <div><h1>SwiftGrab</h1><p>Download Manager</p></div>
+  </div>
+
+  <div class="nav-label">Library</div>
+  <button class="nav-item" data-filter="all">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    All Downloads <span class="count" id="count-all">0</span>
+  </button>
+  <button class="nav-item" data-filter="active">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+    Downloading <span class="count" id="count-active">0</span>
+  </button>
+  <button class="nav-item" data-filter="complete">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
+    Completed <span class="count" id="count-complete">0</span>
+  </button>
+
+  <div class="nav-label">General</div>
+  <button class="nav-item" id="nav-settings">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+    Settings
+  </button>
+
+  <div class="side-foot">
+    <span class="dot"></span>Extension endpoint listening<br>
+    127.0.0.1:8765 · right-click any link or video
+  </div>
+</aside>
+
+<main>
+  <div class="wrap">
+    <h1 class="large-title" id="page-title">Downloads</h1>
+    <p class="subtitle" id="page-subtitle">Fast, segmented downloads — files and videos.</p>
+
+    <section id="view-downloads">
+      <div class="addbar">
+        <label class="field">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+          <input id="url" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="Paste a file or video link — YouTube, Pinterest, anything">
+        </label>
+        <button class="btn btn-tinted" id="add-video">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+          Video
+        </button>
+        <button class="btn btn-primary" id="add-url">Download</button>
+      </div>
+
+      <div class="segmented" id="segmented">
+        <div class="thumb"></div>
+        <button data-filter="all">All</button>
+        <button data-filter="active">Downloading</button>
+        <button data-filter="complete">Completed</button>
+      </div>
+
+      <div id="list"></div>
+      <div class="empty" id="empty" hidden>
+        <div class="glyph">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20.5h16"/></svg>
+        </div>
+        <h2 id="empty-title">No downloads yet</h2>
+        <p id="empty-text">Paste a link above, or right-click any link or video<br>in your browser and choose “Download with SwiftGrab”.</p>
+      </div>
+    </section>
+
+    <section id="view-settings" hidden>
+      <div class="group">
+        <h3>Downloads</h3>
+        <div class="setting">
+          <div class="s-label"><b>Download folder</b>
+            <span>Where finished files are saved</span></div>
+          <input type="text" id="set-dir" spellcheck="false">
+          <button class="btn btn-tinted" id="open-folder" style="height:36px">Open</button>
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Connections per file</b>
+            <span>Parallel segments for direct file downloads</span></div>
+          <div class="stepper" data-key="segments" data-min="1" data-max="32">
+            <button data-step="-1">−</button><output>8</output><button data-step="1">+</button>
+          </div>
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Max simultaneous</b>
+            <span>Downloads running at the same time</span></div>
+          <div class="stepper" data-key="max_concurrent" data-min="1" data-max="10">
+            <button data-step="-1">−</button><output>3</output><button data-step="1">+</button>
+          </div>
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Allow local-network downloads</b>
+            <span>Off by default: links to 127.0.0.1 / LAN addresses
+              are blocked. Turn on only to download from your own
+              local server.</span></div>
+          <select id="set-private">
+            <option value="off">Off (recommended)</option>
+            <option value="on">On</option>
+          </select>
+        </div>
+      </div>
+      <div class="group">
+        <h3>Video downloads</h3>
+        <div class="setting">
+          <div class="s-label"><b>Use browser cookies for blocked sites</b>
+            <span>If a site blocks a download (anti-bot check), retry
+              signed in with your browser's cookies. Only for known
+              video sites (YouTube etc.), and they never leave this
+              computer.</span></div>
+          <select id="set-cookies">
+            <option value="auto">Auto</option>
+            <option value="edge">Edge</option>
+            <option value="chrome">Chrome</option>
+            <option value="brave">Brave</option>
+            <option value="firefox">Firefox</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+      </div>
+      <div class="group">
+        <h3>Updates</h3>
+        <div class="setting">
+          <div class="s-label"><b>SwiftGrab <span id="upd-current"></span></b>
+            <span id="upd-last">App + browser extension update together;
+              the extension refreshes itself, no manual reload.</span></div>
+          <span class="update-status" id="upd-status"></span>
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Update source</b>
+            <span>Manifest URL (https). Leave empty and the updater
+              stays idle — nothing is fetched. See README
+              “Updates” for publishing your own.</span></div>
+          <input type="text" id="set-update-url" spellcheck="false"
+                 placeholder="https://…/manifest.json">
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Check automatically</b>
+            <span>Once a day, only when a source is set.
+              Never installs by itself.</span></div>
+          <select id="set-update-auto">
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Check now</b>
+            <span>Downloads are verified by SHA-256 before
+              anything is replaced.</span></div>
+          <button class="btn btn-tinted" id="upd-check">Check for updates</button>
+          <button class="btn btn-primary" id="upd-download" hidden>Download update</button>
+          <button class="btn btn-primary" id="upd-apply" hidden>Install &amp; restart</button>
+        </div>
+        <div class="update-notes" id="upd-notes" hidden></div>
+        <div class="setting">
+          <div class="s-label"><b>Install from file</b>
+            <span>Pick a swiftgrab update .zip from this computer
+              instead of a source URL.</span></div>
+          <input type="file" id="upd-file" class="hidden-file" accept=".zip,application/zip">
+          <button class="btn btn-tinted" id="upd-pick">Choose update zip…</button>
+        </div>
+        <div class="setting" id="upd-rollback-row" hidden>
+          <div class="s-label"><b>Roll back</b>
+            <span id="upd-backup-label"></span></div>
+          <button class="btn btn-tinted" id="upd-rollback">Restore previous version</button>
+        </div>
+      </div>
+      <div class="group">
+        <h3>Browser extension</h3>
+        <div class="setting">
+          <div class="s-label"><b>Status</b>
+            <span>Listening on 127.0.0.1:8765 for the extension</span></div>
+          <span style="color:var(--green);font-weight:600;font-size:14px">
+            <span class="dot"></span>Ready</span>
+        </div>
+        <div class="setting">
+          <div class="s-label"><b>Install</b>
+            <span>chrome://extensions → Developer mode → Load unpacked → extension folder</span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="scrim" id="scrim">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="grabber"></div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const listEl = $("#list"), emptyEl = $("#empty");
+let filter = "all", view = "downloads";
+let state = {downloads: [], pending: [], settings: {}};
+let rows = new Map();          // id -> row element
+let sheetProbeId = null, selectedOption = 0;
+let toastTimer = null;
+
+const ICONS = {
+  pause: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.4"/><rect x="14" y="5" width="4" height="14" rx="1.4"/></svg>',
+  play:  '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  x:     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  trash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7"/></svg>',
+  check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>',
+  doc:   '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+  film:  '<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  music: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg>',
+};
+const GRADIENTS = {
+  video: "linear-gradient(180deg,#bf5af2,#8e44ec)",
+  audio: "linear-gradient(180deg,#ff6482,#fc3c44)",
+  archive:"linear-gradient(180deg,#ffd60a,#ff9f0a)",
+  image: "linear-gradient(180deg,#64d2ff,#0a84ff)",
+  doc:   "linear-gradient(180deg,#5e9bff,#0071e3)",
+  file:  "linear-gradient(180deg,#aeaeb2,#8e8e93)",
+};
+function fileKind(name, isVideo){
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (isVideo || ["mp4","mkv","webm","mov","avi"].includes(ext)) return ["video", ext];
+  if (["mp3","m4a","wav","flac","ogg"].includes(ext)) return ["audio", ext];
+  if (["zip","rar","7z","tar","gz","xz"].includes(ext)) return ["archive", ext];
+  if (["jpg","jpeg","png","gif","webp","svg"].includes(ext)) return ["image", ext];
+  if (["pdf","doc","docx","txt","md"].includes(ext)) return ["doc", ext];
+  return ["file", ext.length <= 4 ? ext : "file"];
+}
+function esc(s){ const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+function toast(msg){
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3400);
+}
+const API_TOKEN = document.querySelector('meta[name="swiftgrab-token"]')?.content || "";
+async function api(path, body){
+  const headers = {"X-SwiftGrab-Token": API_TOKEN};
+  const res = await fetch(path, body === undefined ? {headers} : {
+    method: "POST",
+    headers: {...headers, "Content-Type": "application/json"},
+    body: JSON.stringify(body)});
+  return res.json().catch(() => ({}));
+}
+
+/* ---------- filtering / views ---------- */
+function setFilter(f){
+  filter = f; view = "downloads";
+  document.querySelectorAll(".nav-item[data-filter]").forEach(b =>
+    b.classList.toggle("active", b.dataset.filter === f));
+  $("#nav-settings").classList.remove("active");
+  $("#view-downloads").hidden = false; $("#view-settings").hidden = true;
+  $("#page-title").textContent = "Downloads";
+  $("#page-subtitle").textContent = "Fast, segmented downloads — files and videos.";
+  moveThumb(); render();
+}
+function moveThumb(){
+  const seg = $("#segmented"), btn = seg.querySelector(`[data-filter="${filter}"]`);
+  const thumb = seg.querySelector(".thumb");
+  if (btn){ thumb.style.left = btn.offsetLeft + "px"; thumb.style.width = btn.offsetWidth + "px"; }
+}
+document.querySelectorAll("[data-filter]").forEach(b =>
+  b.addEventListener("click", () => setFilter(b.dataset.filter)));
+$("#nav-settings").addEventListener("click", () => {
+  view = "settings";
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+  $("#nav-settings").classList.add("active");
+  $("#view-downloads").hidden = true; $("#view-settings").hidden = false;
+  $("#page-title").textContent = "Settings";
+  $("#page-subtitle").textContent = "Tune how SwiftGrab downloads.";
+});
+window.addEventListener("resize", moveThumb);
+
+/* ---------- add ---------- */
+async function add(forceVideo){
+  const input = $("#url"), url = input.value.trim();
+  if (!url){ input.focus(); return; }
+  if (!/^https?:\/\//i.test(url)){ toast("Paste a full http:// or https:// link."); return; }
+  const r = await api("/api/add", {url, force_video: !!forceVideo});
+  if (r.ok){ input.value = ""; if (r.probing) toast("Fetching video info…"); }
+  else toast(r.error || "Could not add that link.");
+  poll();
+}
+$("#add-url").addEventListener("click", () => add(false));
+$("#add-video").addEventListener("click", () => add(true));
+$("#url").addEventListener("keydown", e => { if (e.key === "Enter") add(false); });
+
+/* ---------- rows ---------- */
+function visibleDownloads(){
+  return state.downloads.filter(d =>
+    filter === "all" ? true :
+    filter === "complete" ? d.status === "complete" :
+    ["downloading","queued","paused","merging"].includes(d.status));
+}
+function detailText(d){
+  const size = d.total ? `${d.downloaded_h} of ${d.total_h}` : d.downloaded_h;
+  switch (d.status){
+    case "downloading": return `${size} · ${d.speed_h}/s${d.eta_h ? " · " + d.eta_h + " left" : ""}${d.connections ? " · " + d.connections + " connections" : ""}`;
+    case "queued": return "Waiting in queue";
+    case "paused": return `Paused · ${size}`;
+    case "merging": return "Finishing up…";
+    case "cancelled": return "Cancelled";
+    case "error": return `<span class="err">${esc(d.error || "Download failed")}</span>`;
+    case "complete":
+      return `<span class="done">Complete</span> · ${d.total_h || d.downloaded_h}` +
+        (d.notice ? ` · ${esc(d.notice)}` : "");
+    default: return esc(d.status);
+  }
+}
+function makeRow(d){
+  const [kind, ext] = fileKind(d.filename, d.is_video);
+  const el = document.createElement("div");
+  el.className = "row";
+  el.innerHTML = `
+    <div class="file-icon" style="background:${GRADIENTS[kind]}">
+      ${kind === "video" ? ICONS.film : kind === "audio" ? ICONS.music : ICONS.doc}
+      <span class="ext">${esc(ext)}</span>
+    </div>
+    <div class="meta">
+      <div class="name"></div>
+      <div class="detail"></div>
+      <div class="bar"><i></i></div>
+    </div>
+    <div class="actions">
+      <button class="icon-btn" data-act="pause" title="Pause">${ICONS.pause}</button>
+      <button class="icon-btn" data-act="resume" title="Resume">${ICONS.play}</button>
+      <button class="icon-btn danger" data-act="cancel" title="Cancel">${ICONS.x}</button>
+      <button class="icon-btn danger" data-act="remove" title="Remove">${ICONS.trash}</button>
+    </div>`;
+  el.querySelectorAll("[data-act]").forEach(b =>
+    b.addEventListener("click", async () => {
+      if (b.dataset.act === "remove" && d.status !== "complete" &&
+          !confirm("Remove this download and delete its partial files?")) return;
+      await api("/api/action", {id: d.id, action: b.dataset.act});
+      poll();
+    }));
+  return el;
+}
+function updateRow(el, d){
+  el.querySelector(".name").textContent = d.filename;
+  const [kind, ext] = fileKind(d.filename, d.is_video);
+  const icon = el.querySelector(".file-icon");
+  if (icon.dataset.ext !== ext){
+    icon.dataset.ext = ext;
+    icon.style.background = GRADIENTS[kind];
+    icon.innerHTML = (kind === "video" ? ICONS.film :
+      kind === "audio" ? ICONS.music : ICONS.doc) +
+      `<span class="ext">${esc(ext)}</span>`;
+  }
+  el.querySelector(".name").title = d.filename;
+  el.querySelector(".detail").innerHTML = detailText(d);
+  const bar = el.querySelector(".bar"), fill = bar.querySelector("i");
+  bar.className = "bar" + (d.status === "complete" ? " complete" :
+    d.status === "paused" ? " paused" : d.status === "error" ? " error" :
+    d.progress === null && d.status === "downloading" ? " indeterminate" : "");
+  fill.style.width = ((d.progress ?? (d.status === "complete" ? 1 : 0)) * 100) + "%";
+  const show = {
+    pause:  d.status === "downloading",
+    resume: ["paused","error","cancelled"].includes(d.status),
+    cancel: ["downloading","queued","paused"].includes(d.status),
+    remove: true,
+  };
+  el.querySelectorAll("[data-act]").forEach(b => b.hidden = !show[b.dataset.act]);
+}
+function render(){
+  const items = visibleDownloads();
+  const seen = new Set();
+  items.forEach((d, i) => {
+    seen.add(d.id);
+    let el = rows.get(d.id);
+    if (!el){ el = makeRow(d); rows.set(d.id, el); }
+    updateRow(el, d);
+    if (listEl.children[i] !== el) listEl.insertBefore(el, listEl.children[i] || null);
+  });
+  for (const [id, el] of rows) if (!seen.has(id)){ el.remove(); rows.delete(id); }
+  emptyEl.hidden = items.length > 0;
+  if (!items.length){
+    $("#empty-title").textContent =
+      filter === "complete" ? "Nothing completed yet" :
+      filter === "active" ? "Nothing downloading" : "No downloads yet";
+  }
+  const n = s => state.downloads.filter(d => s.includes(d.status)).length;
+  $("#count-all").textContent = state.downloads.length;
+  $("#count-active").textContent = n(["downloading","queued","paused","merging"]);
+  $("#count-complete").textContent = n(["complete"]);
+}
+
+/* ---------- quality sheet ---------- */
+function showSheet(html){ $("#sheet-body").innerHTML = html; $("#scrim").classList.add("show"); }
+function hideSheet(){ $("#scrim").classList.remove("show"); sheetProbeId = null; }
+$("#scrim").addEventListener("click", e => { if (e.target.id === "scrim") dismissSheet(); });
+async function dismissSheet(){
+  if (sheetProbeId) await api("/api/dismiss", {probe_id: sheetProbeId});
+  hideSheet(); poll();
+}
+function renderPending(){
+  const p = state.pending[0];
+  if (!p){ if (sheetProbeId) hideSheet(); return; }
+  if (p.status === "error"){
+    if (sheetProbeId !== p.id){ toast(p.error || "Could not fetch that video."); }
+    api("/api/dismiss", {probe_id: p.id});
+    if (sheetProbeId === p.id) hideSheet();
+    return;
+  }
+  if (sheetProbeId === p.id && p.status === "ready" &&
+      $("#sheet-body").dataset.ready === p.id) return;
+  sheetProbeId = p.id;
+  if (p.status === "probing"){
+    $("#sheet-body").dataset.ready = "";
+    showSheet(`<div class="spinner"></div>
+      <h2 style="text-align:center">Fetching video info…</h2>
+      <p class="sub" style="text-align:center;word-break:break-all">${esc(p.url)}</p>
+      <div class="sheet-actions"><button class="btn btn-gray" onclick="dismissSheet()">Cancel</button></div>`);
+    return;
+  }
+  // ready: quality picker
+  selectedOption = 0;
+  $("#sheet-body").dataset.ready = p.id;
+  const meta = [p.info.uploader, p.info.duration_h].filter(Boolean).join(" · ");
+  showSheet(`
+    <h2>${esc(p.info.title)}</h2>
+    ${meta ? `<p class="sub">${esc(meta)}</p>` : ""}
+    ${p.info.notice ? `<p class="sub" style="color:var(--orange,#e8890c)">${esc(p.info.notice)}</p>` : ""}
+    <div class="options">${p.info.options.map((o, i) => `
+      <button class="option${i === 0 ? " selected" : ""}" data-i="${i}">
+        <span class="check">${ICONS.check}</span>
+        <span>${esc(o.label.replace(/\s*\(~[^)]*\)\s*$/, ""))}</span>
+        ${o.size_h ? `<span class="o-size">~${esc(o.size_h)}</span>` : ""}
+      </button>`).join("")}
+    </div>
+    <div class="sheet-actions">
+      <button class="btn btn-gray" onclick="dismissSheet()">Cancel</button>
+      <button class="btn btn-primary" id="sheet-download">Download</button>
+    </div>`);
+  document.querySelectorAll(".option").forEach(o =>
+    o.addEventListener("click", () => {
+      selectedOption = +o.dataset.i;
+      document.querySelectorAll(".option").forEach(x =>
+        x.classList.toggle("selected", x === o));
+    }));
+  $("#sheet-download").addEventListener("click", async () => {
+    await api("/api/pick", {probe_id: p.id, option: selectedOption});
+    hideSheet(); toast("Download started."); poll();
+  });
+}
+
+/* ---------- settings ---------- */
+function renderSettings(){
+  const s = state.settings || {};
+  const dir = $("#set-dir");
+  if (document.activeElement !== dir) dir.value = s.download_dir || "";
+  const cookies = $("#set-cookies");
+  if (document.activeElement !== cookies)
+    cookies.value = s.cookie_browser || "auto";
+  const priv = $("#set-private");
+  if (priv && document.activeElement !== priv)
+    priv.value = s.allow_private_urls ? "on" : "off";
+  document.querySelectorAll(".stepper").forEach(st => {
+    st.querySelector("output").textContent = s[st.dataset.key] ?? "–";
+  });
+  renderUpdate();
+}
+
+/* ---------- updates ---------- */
+let updateBusy = false;
+function renderUpdate(){
+  const s = state.settings || {}, u = state.update || {};
+  const url = $("#set-update-url");
+  if (document.activeElement !== url) url.value = s.update_url || "";
+  const auto = $("#set-update-auto");
+  if (document.activeElement !== auto)
+    auto.value = s.update_auto_check === false ? "off" : "on";
+  $("#upd-current").textContent = u.current ? "v" + u.current : "";
+  if (u.last_checked)
+    $("#upd-last").textContent = "Last checked " + u.last_checked +
+      ". The extension refreshes itself after an update.";
+  const status = $("#upd-status");
+  status.textContent = u.message || (u.source_set ? "" :
+    "Updater idle — no source set");
+  status.className = "update-status" +
+    (u.status === "error" ? " err" :
+     u.status === "available" || u.status === "staged" ? " ok" : "");
+  const notes = (u.staged && u.staged.notes) ||
+                (u.available && u.available.notes) || "";
+  const warn = u.staged && u.staged.warning;
+  const notesEl = $("#upd-notes");
+  notesEl.hidden = !notes && !warn;
+  notesEl.textContent = [warn, notes].filter(Boolean).join("\n\n");
+  $("#upd-download").hidden = !u.available || !!u.staged;
+  $("#upd-download").textContent = u.available ?
+    "Download v" + u.available.version : "Download update";
+  $("#upd-apply").hidden = !u.staged;
+  $("#upd-apply").textContent = u.staged ?
+    "Install v" + (u.staged.version || "") + " & restart" :
+    "Install & restart";
+  const busy = updateBusy ||
+    ["checking", "downloading", "installing", "restarting"]
+      .includes(u.status);
+  for (const id of ["#upd-check", "#upd-download", "#upd-apply",
+                    "#upd-pick", "#upd-rollback"])
+    $(id).disabled = busy;
+  $("#upd-rollback-row").hidden = !u.backup;
+  if (u.backup) $("#upd-backup-label").textContent =
+    "Previous version v" + (u.backup.version || "?") +
+    " is backed up on this computer.";
+}
+async function updateAction(path, busyMsg){
+  updateBusy = true; renderUpdate();
+  if (busyMsg) toast(busyMsg);
+  try {
+    const r = await api(path, {});
+    if (r.update) state.update = r.update;
+    if (r.ok === false && r.error) toast(r.error);
+    else if (r.update && r.update.message) toast(r.update.message);
+  } catch (e) {
+    // App restarting after install: poll() will reconnect.
+    toast("Restarting SwiftGrab…");
+  }
+  updateBusy = false; renderUpdate(); poll();
+}
+$("#set-update-url").addEventListener("change", e =>
+  saveSettings({update_url: e.target.value.trim()}));
+$("#set-update-auto").addEventListener("change", e =>
+  saveSettings({update_auto_check: e.target.value === "on"}));
+$("#upd-check").addEventListener("click", () =>
+  updateAction("/api/update/check", "Checking for updates…"));
+$("#upd-download").addEventListener("click", () =>
+  updateAction("/api/update/download", "Downloading update…"));
+$("#upd-apply").addEventListener("click", () =>
+  updateAction("/api/update/apply", "Installing update…"));
+$("#upd-rollback").addEventListener("click", () =>
+  updateAction("/api/update/rollback", "Rolling back…"));
+$("#upd-pick").addEventListener("click", () => $("#upd-file").click());
+$("#upd-file").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  updateBusy = true; renderUpdate();
+  toast("Verifying " + file.name + "…");
+  try {
+    const res = await fetch("/api/update/local", {
+      method: "POST",
+      headers: {"X-SwiftGrab-Token": API_TOKEN,
+                "Content-Type": "application/zip"},
+      body: file});
+    const r = await res.json().catch(() => ({}));
+    if (r.update) state.update = r.update;
+    toast(r.ok ? (r.update.message || "Update ready.") :
+                 (r.error || "That update file was refused."));
+  } catch (err) { toast("Could not read that update file."); }
+  updateBusy = false; renderUpdate(); poll();
+});
+async function saveSettings(patch){
+  const r = await api("/api/settings", patch);
+  if (r && r.ok === false && r.error) toast(r.error);
+  if (r.settings) state.settings = r.settings;
+  renderSettings();
+}
+$("#set-dir").addEventListener("change", e => saveSettings({download_dir: e.target.value.trim()}));
+$("#set-cookies").addEventListener("change", e => saveSettings({cookie_browser: e.target.value}));
+$("#set-private").addEventListener("change", e => saveSettings({allow_private_urls: e.target.value === "on"}));
+$("#open-folder").addEventListener("click", () => api("/api/open-folder", {}));
+document.querySelectorAll(".stepper").forEach(st => {
+  st.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    const key = st.dataset.key;
+    const next = Math.min(+st.dataset.max,
+      Math.max(+st.dataset.min, (state.settings[key] || 1) + (+b.dataset.step)));
+    saveSettings({[key]: next});
+  }));
+});
+
+/* ---------- polling ---------- */
+async function poll(){
+  try{
+    const res = await fetch("/api/state",
+      {headers: {"X-SwiftGrab-Token": API_TOKEN}});
+    state = await res.json();
+  }catch(e){ return; }
+  render(); renderPending(); renderSettings();
+}
+setFilter("all");
+poll();
+setInterval(poll, 500);
+</script>
+</body>
+</html>

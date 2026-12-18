@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --blue:#0071e3; --blue-hover:#0077ed; --green:#30d158; --red:#ff3b30;
+    --bg:#f5f5f7; --card:#fff; --text:#1d1d1f; --secondary:#6e6e73;
+    --separator:rgba(0,0,0,.08); --fill:rgba(120,120,128,.12);
+    --fill-strong:rgba(120,120,128,.2);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#1c1c1e; --card:#2c2c2e; --text:#f5f5f7; --secondary:#98989f;
+      --separator:rgba(255,255,255,.1); --fill:rgba(120,120,128,.24);
+      --fill-strong:rgba(120,120,128,.36);
+    }
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:320px;padding:18px;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",
+      "Helvetica Neue",Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;cursor:pointer;border:none}
+  .head{display:flex;align-items:center;gap:10px}
+  .mark{width:36px;height:36px;border-radius:9px;flex:0 0 36px;
+    box-shadow:0 4px 12px rgba(0,113,227,.25)}
+  .head h1{font-size:16px;font-weight:700;letter-spacing:-.02em}
+  .status{font-size:12px;color:var(--secondary);margin-top:1px;
+    display:flex;align-items:center;gap:6px}
+  .dot{width:8px;height:8px;border-radius:50%;background:#c7c7cc;flex:0 0 8px;
+    transition:background .2s ease,box-shadow .2s ease}
+  .dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(48,209,88,.18)}
+  .dot.off{background:var(--red);box-shadow:0 0 0 3px rgba(255,59,48,.16)}
+  .page{margin-top:14px;background:var(--card);border-radius:12px;
+    padding:11px 13px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .page .t{font-size:13.5px;font-weight:600;line-height:1.35;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+    overflow:hidden}
+  .page .u{font-size:11.5px;color:var(--secondary);margin-top:3px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .btn{width:100%;height:44px;border-radius:12px;font-size:15px;font-weight:600;
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    transition:background .15s ease,transform .1s ease,opacity .15s ease}
+  .btn:active{transform:scale(.98)}
+  .btn:disabled{opacity:.45;cursor:default;transform:none}
+  .btn-primary{background:var(--blue);color:#fff;margin-top:12px}
+  .btn-primary:hover:not(:disabled){background:var(--blue-hover)}
+  .divider{display:flex;align-items:center;gap:10px;margin:16px 2px 12px;
+    color:var(--secondary);font-size:11px;font-weight:600;
+    letter-spacing:.06em;text-transform:uppercase}
+  .divider::before,.divider::after{content:"";flex:1;height:1px;
+    background:var(--separator)}
+  .field{display:flex;align-items:center;gap:8px;background:var(--fill);
+    border-radius:10px;padding:0 12px;height:40px;
+    transition:box-shadow .15s ease}
+  .field:focus-within{box-shadow:0 0 0 3.5px rgba(0,113,227,.35)}
+  .field svg{color:#86868b;flex:0 0 auto}
+  .field input{flex:1;min-width:0;border:none;outline:none;background:transparent;
+    font:inherit;font-size:14px;color:var(--text)}
+  .field input::placeholder{color:#86868b}
+  .btn-tinted{background:rgba(0,113,227,.12);color:var(--blue);margin-top:9px;
+    height:40px;border-radius:99px}
+  .btn-tinted:hover:not(:disabled){background:rgba(0,113,227,.2)}
+  .msg{margin-top:12px;font-size:12.5px;line-height:1.5;color:var(--secondary);
+    text-align:center;min-height:18px}
+  .msg.ok{color:var(--green);font-weight:600}
+  .msg.err{color:var(--red)}
+  code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11.5px;
+    background:var(--fill);padding:1px 5px;border-radius:5px}
+  .toggle-row{margin-top:14px;background:var(--card);border-radius:12px;
+    padding:11px 13px;box-shadow:0 1px 2px rgba(0,0,0,.05);
+    display:flex;align-items:center;gap:10px}
+  .toggle-row .t{flex:1;font-size:13.5px;font-weight:600;line-height:1.35}
+  .toggle-row .s{font-size:11.5px;color:var(--secondary);margin-top:1px}
+  .switch{position:relative;width:51px;height:31px;flex:0 0 51px}
+  .switch input{position:absolute;opacity:0;width:100%;height:100%;
+    margin:0;cursor:pointer}
+  .switch .track{position:absolute;inset:0;border-radius:99px;
+    background:var(--fill-strong);transition:background .2s ease;
+    pointer-events:none}
+  .switch .track::after{content:"";position:absolute;top:2px;left:2px;
+    width:27px;height:27px;border-radius:50%;background:#fff;
+    box-shadow:0 2px 6px rgba(0,0,0,.25);transition:transform .2s ease}
+  .switch input:checked + .track{background:var(--green)}
+  .switch input:checked + .track::after{transform:translateX(20px)}
+</style>
+</head>
+<body>
+  <div class="head">
+    <img class="mark" src="icons/icon128.png" alt="SwiftGrab logo">
+    <div>
+      <h1>SwiftGrab</h1>
+      <div class="status"><span class="dot" id="dot"></span><span id="status-text">Ready</span></div>
+    </div>
+  </div>
+
+  <div class="page" id="page-card" hidden>
+    <div class="t" id="page-title"></div>
+    <div class="u" id="page-url"></div>
+  </div>
+
+  <button class="btn btn-primary" id="download-page" disabled>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+    Download video from this page
+  </button>
+
+  <div class="divider">or paste a link</div>
+
+  <label class="field">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+    <input id="url" type="text" spellcheck="false" autocomplete="off"
+           placeholder="File or video URL">
+  </label>
+  <button class="btn btn-tinted" id="download-url" disabled>Download</button>
+
+  <p class="msg" id="msg"></p>
+
+  <div class="toggle-row">
+    <div>
+      <div class="t">Show download button on videos</div>
+      <div class="s">Floating button on videos you play</div>
+    </div>
+    <label class="switch">
+      <input type="checkbox" id="show-video-button" checked>
+      <span class="track"></span>
+    </label>
+  </div>
+
+  <button class="btn btn-tinted" id="open-app">Open SwiftGrab app</button>
+
+<script src="popup.js"></script>
+</body>
+</html>

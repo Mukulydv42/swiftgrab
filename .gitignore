@@ -1,0 +1,21 @@
+# Build / release artifacts
+*.zip
+dist/
+build/
+release/
+installer/Output/
+ffmpeg.exe
+ffprobe.exe
+
+# Python
+__pycache__/
+*.pyc
+
+# Runtime state (never commit user settings/token/history)
+settings.json
+update.log
+*.backup-*/
+.backup-*/
+
+# Note: *.b64 asset files ARE committed on purpose (text-only repo);
+# decode_assets.py restores the binaries from them in CI.

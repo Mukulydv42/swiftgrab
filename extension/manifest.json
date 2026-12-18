@@ -1,0 +1,50 @@
+{
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Download with SwiftGrab",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "description": "Send links and videos (YouTube, Pinterest, \u2026) to the SwiftGrab desktop app for fast segmented downloading.",
+  "host_permissions": [
+    "http://127.0.0.1:8765/*"
+  ],
+  "manifest_version": 3,
+  "name": "SwiftGrab \u2014 Download Manager",
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "notifications",
+    "storage",
+    "downloads",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "version": "1.7.0",
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6vSWlFaK0vPlqERFiNoNuWoLColizeOmwLmTcioAoE4i6Fz5VuCmDpp5Y/Cs6SrBmI+8tP/kbgT+atTpEfLgRv5VXSzRJ9gTDqr0qRXwWoWVJfBp1bqshKpDmCj8CXTQQkBmANsfDQ/xbBE0lZwPbHFGRy5zJZd3rYK75L2WBzLOa5C8jf7ANiKpxeXINBuQ9TxbuQ3T17aAaqR3v1kJu6WRKjEmPoHucGcrPu4ycAJ11ouJg0JKOcEOnGXN0ztrOLX7SEPp0t3+wZUks5eaxlgsaPA3/dBC9I7/KDw6hG0nGwVHvvDWVE2WHLaRJMhl+haJbqTLfPcxj6zlyGyo1wIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

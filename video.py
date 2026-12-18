@@ -1,0 +1,661 @@
+#!/usr/bin/env python3
+"""
+SwiftGrab — video extraction via yt-dlp.
+
+Paste a video *page* URL (YouTube, Pinterest, Vimeo, X/Twitter,
+Instagram, Facebook, TikTok, Dailymotion, and the ~1,800 other
+sites yt-dlp supports) -> probe available qualities -> user picks
+one -> download runs in the same queue/UI as file downloads, with
+progress / speed / ETA, pause & resume (yt-dlp continues partial
+files), and cancel.
+
+Requires:  pip install yt-dlp      (ffmpeg needed to merge separate
+video+audio streams into one MP4 and to extract MP3 audio; SETUP.bat
+installs it. Without ffmpeg we fall back to combined single-file
+formats only, so quality is capped — the UI says so plainly instead
+of surfacing yt-dlp's raw merge error.)
+
+DRM-protected content (Netflix, Prime Video, Spotify, ...) cannot
+be downloaded — yt-dlp will refuse and we surface a clear error.
+Only download content you have the right to download.
+
+Anti-bot blocks (YouTube's "sign in to confirm you're not a bot",
+HTTP 403 — common on VPN exit IPs) are retried automatically with
+cookies from the user's own browser (Settings → "Use browser
+cookies for blocked sites", default Auto), so a signed-in browser
+session can vouch for the download. Cookies never leave the machine;
+yt-dlp reads them locally, exactly like the browser would send them.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import shutil
+import sys
+import threading
+import urllib.parse
+
+try:
+    import yt_dlp
+    from yt_dlp.utils import DownloadError
+    HAVE_YTDLP = True
+except ImportError:  # pragma: no cover
+    yt_dlp = None
+    HAVE_YTDLP = False
+
+from engine import (BlockedURLError, human_size, safe_filename,
+                    safe_join, validate_public_url)
+
+# Hosts that are almost always video pages rather than direct files.
+VIDEO_HOSTS = (
+    "youtube.com", "youtu.be", "pinterest.", "vimeo.com", "dailymotion.com",
+    "twitch.tv", "instagram.com", "facebook.com", "fb.watch", "tiktok.com",
+    "twitter.com", "x.com", "reddit.com", "soundcloud.com", "bilibili.com",
+)
+DIRECT_EXTS = (".zip", ".rar", ".7z", ".tar", ".gz", ".xz", ".iso", ".exe",
+               ".msi", ".dmg", ".pkg", ".deb", ".rpm", ".apk", ".pdf",
+               ".mp3", ".flac", ".wav", ".ogg", ".mp4", ".mkv", ".webm",
+               ".mov", ".avi", ".jpg", ".jpeg", ".png", ".gif", ".webp",
+               ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt",
+               ".dat", ".bin", ".img", ".epub", ".csv", ".json", ".xml")
+
+
+def is_video_page(url: str) -> bool:
+    """Heuristic: known video host, or a page URL with no file extension."""
+    low = url.lower()
+    if any(host in low for host in VIDEO_HOSTS):
+        return True
+    path = low.split("?")[0].split("#")[0]
+    return not path.endswith(DIRECT_EXTS)
+
+
+class VideoProbeError(Exception):
+    pass
+
+
+FFMPEG_NOTICE = ("Installed without ffmpeg — max quality limited; "
+                 "re-run SETUP to unlock full quality.")
+
+
+def ffmpeg_path() -> str | None:
+    """Locate ffmpeg: bundled next to the app/exe first, then PATH.
+
+    Checked on every probe/download (not cached) so installing ffmpeg
+    or re-running SETUP takes effect without restarting the app.
+    """
+    override = os.environ.get("SWIFTGRAB_FFMPEG")
+    if override:
+        return override if os.path.isfile(override) else None
+    exe_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    here = os.path.dirname(os.path.abspath(__file__))
+    for folder in (os.path.dirname(os.path.abspath(sys.executable)),
+                   here, os.path.join(here, "assets")):
+        candidate = os.path.join(folder, exe_name)
+        if os.path.isfile(candidate):
+            return candidate
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    if os.name == "nt":
+        # SETUP installs ffmpeg via winget; a fresh install updates
+        # PATH only for new shells/logins, so an engine started by
+        # SETUP (or already running) would miss it. Look where
+        # winget actually puts it.
+        import glob
+        local = os.environ.get("LOCALAPPDATA", "")
+        hits = glob.glob(os.path.join(
+            local, "Microsoft", "WinGet", "Packages",
+            "Gyan.FFmpeg*", "**", "ffmpeg.exe"), recursive=True)
+        if hits:
+            return sorted(hits)[-1]
+    return None
+
+
+def have_ffmpeg() -> bool:
+    return ffmpeg_path() is not None
+
+
+def ytdlp_stale_notice() -> str | None:
+    """yt-dlp versions are dates (YYYY.MM.DD); nudge when >6 months
+    old, since stale extractors break and miss security fixes (M4)."""
+    if not HAVE_YTDLP:
+        return None
+    try:
+        import datetime
+        parts = [int(p) for p in yt_dlp.version.__version__.split(".")[:3]]
+        released = datetime.date(parts[0], parts[1], parts[2])
+    except Exception:
+        return None
+    if (datetime.date.today() - released).days > 180:
+        return ("yt-dlp is over 6 months old — re-run SETUP (or "
+                "rebuild the installer) to update it.")
+    return None
+
+
+# Raw yt-dlp errors are written for CLI users. Map the common ones to
+# plain language for the UI; anything unmapped passes through trimmed.
+_FRIENDLY_ERRORS = (
+    (("merging of multiple formats", "ffmpeg is not installed",
+      "ffmpeg not found", "ffprobe"),
+     FFMPEG_NOTICE + " This download needs ffmpeg to combine its "
+     "video and audio."),
+    (("drm",),
+     "This content is DRM-protected and cannot be downloaded."),
+    (("private video", "this video is private"),
+     "This video is private, so it can't be downloaded."),
+    (("sign in to confirm your age", "age-restricted",
+      "inappropriate for some users"),
+     "This video is age-restricted and needs a signed-in account, "
+     "which SwiftGrab doesn't use."),
+    (("sign in to confirm you're not a bot", "confirm you’re not a bot",
+      "http error 403", "403: forbidden"),
+     "YouTube blocked this download (anti-bot check). If you're on "
+     "a VPN, turn it off for YouTube and retry — VPN IPs get "
+     "flagged. Signing into YouTube in your browser also helps."),
+    (("video unavailable", "this video is unavailable",
+      "has been removed", "no longer available"),
+     "This video is unavailable — it may have been removed or made "
+     "private."),
+    (("not available in your country", "blocked it in your country",
+      "geo-restricted", "geo restricted"),
+     "This video isn't available in your country."),
+    (("requested format is not available", "no video formats found",
+      "unable to extract", "unsupported url"),
+     "Couldn't find a downloadable video at that link. Check the "
+     "link, or try the video's own page URL."),
+    (("login required", "please log in", "authentication required",
+      "members-only", "join this channel"),
+     "This content needs a logged-in account, which SwiftGrab "
+     "doesn't use."),
+    (("http error 429", "too many requests", "rate-limit",
+      "rate limit"),
+     "The site is rate-limiting downloads right now. Wait a few "
+     "minutes and try again."),
+    (("timed out", "timeout", "connection reset",
+      "temporary failure in name resolution", "network is unreachable",
+      "urlopen error"),
+     "Network problem while contacting the site. Check your "
+     "connection and try again."),
+    (("live event will begin", "premieres in", "is live",
+      "live stream"),
+     "This is a live/upcoming stream — wait until it finishes, "
+     "then download the recording."),
+)
+
+
+def friendly_error(message: str) -> str:
+    """Translate a raw yt-dlp error into plain language for the UI."""
+    msg = re.sub(r"^ERROR:\s*", "", str(message).split("\n")[0]).strip()
+    low = msg.lower()
+    for needles, friendly in _FRIENDLY_ERRORS:
+        if any(needle in low for needle in needles):
+            return friendly
+    # Strip yt-dlp's "[youtube] abc123: " style prefixes.
+    msg = re.sub(r"^\[[^\]]+\]\s*[^:]{0,40}:\s*", "", msg)
+    return msg or "Download failed. Try again, or re-run SETUP."
+
+
+# ------------------------------------------------------------ cookies
+# Setting values: "auto" (default) tries installed browsers in order,
+# a browser name pins one, "off" disables the cookie retry entirely.
+COOKIE_BROWSERS = ("edge", "chrome", "brave", "firefox")
+COOKIE_SETTINGS = ("auto",) + COOKIE_BROWSERS + ("off",)
+_cookie_setting = "auto"
+
+
+def set_cookie_browser(value: str) -> str:
+    """Apply the Settings value; unknown values fall back to auto."""
+    global _cookie_setting
+    value = str(value or "auto").lower()
+    _cookie_setting = value if value in COOKIE_SETTINGS else "auto"
+    return _cookie_setting
+
+
+def get_cookie_browser() -> str:
+    return _cookie_setting
+
+
+_ANTIBOT_NEEDLES = ("sign in to confirm you're not a bot",
+                    "confirm you’re not a bot", "confirm you're not a bot",
+                    "http error 403", "403: forbidden")
+
+
+def is_antibot_error(message: str) -> bool:
+    low = str(message).lower()
+    return any(needle in low for needle in _ANTIBOT_NEEDLES)
+
+
+def _browser_profile_dirs() -> dict[str, list[str]]:
+    """Where each browser keeps its profile (for Auto detection)."""
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA", "")
+        roaming = os.environ.get("APPDATA", "")
+        return {
+            "edge": [os.path.join(local, "Microsoft", "Edge",
+                                  "User Data")],
+            "chrome": [os.path.join(local, "Google", "Chrome",
+                                    "User Data")],
+            "brave": [os.path.join(local, "BraveSoftware",
+                                   "Brave-Browser", "User Data")],
+            "firefox": [os.path.join(roaming, "Mozilla", "Firefox",
+                                     "Profiles")],
+        }
+    if sys.platform == "darwin":
+        base = os.path.join(home, "Library", "Application Support")
+        return {
+            "edge": [os.path.join(base, "Microsoft Edge")],
+            "chrome": [os.path.join(base, "Google", "Chrome")],
+            "brave": [os.path.join(base, "BraveSoftware",
+                                   "Brave-Browser")],
+            "firefox": [os.path.join(base, "Firefox", "Profiles")],
+        }
+    return {
+        "edge": [os.path.join(home, ".config", "microsoft-edge")],
+        "chrome": [os.path.join(home, ".config", "google-chrome")],
+        "brave": [os.path.join(home, ".config", "BraveSoftware",
+                               "Brave-Browser")],
+        "firefox": [os.path.join(home, ".mozilla", "firefox")],
+    }
+
+
+def cookie_candidates(setting: str | None = None) -> list[str]:
+    """Browsers to retry with, in order, for the given setting.
+
+    Auto puts browsers whose profile folder actually exists first
+    (edge → chrome → brave → firefox), then the rest — detection can
+    miss portable/renamed profiles, and a missing browser fails fast.
+    """
+    setting = (setting or _cookie_setting).lower()
+    if setting == "off":
+        return []
+    if setting in COOKIE_BROWSERS:
+        return [setting]
+    dirs = _browser_profile_dirs()
+    installed = [b for b in COOKIE_BROWSERS
+                 if any(os.path.isdir(d) for d in dirs.get(b, []))]
+    return installed + [b for b in COOKIE_BROWSERS if b not in installed]
+
+
+def _is_cookie_error(message: str) -> bool:
+    """yt-dlp couldn't read the browser's cookie database."""
+    low = str(message).lower()
+    return "cookie" in low and any(
+        needle in low for needle in
+        ("could not", "failed", "unable", "locked", "permission",
+         "decrypt", "no such", "not found", "does not exist"))
+
+
+def antibot_message(tried: list[str], cookie_notes: list[str]) -> str:
+    """Plain-language anti-bot error saying what was tried + next step."""
+    base = ("YouTube blocked this download (anti-bot check). "
+            "If you're on a VPN, turn it off for YouTube and retry — "
+            "VPN IPs get flagged. Signing into YouTube in your "
+            "browser also helps.")
+    if tried:
+        names = ", ".join(b.capitalize() for b in tried)
+        base += f" (Already retried with your {names} sign-in cookies.)"
+    if cookie_notes:
+        base += " " + " ".join(cookie_notes)
+    return base
+
+
+# Cookie retry is scoped to known video sites (audit M2): a 403 from
+# any other host must not cause the browser's cookies for that domain
+# to be sent. Suffix match on the URL host.
+COOKIE_RETRY_HOSTS = (
+    "youtube.com", "youtu.be", "vimeo.com", "dailymotion.com",
+    "twitch.tv", "instagram.com", "facebook.com", "fb.watch",
+    "tiktok.com", "twitter.com", "x.com", "reddit.com",
+    "soundcloud.com", "bilibili.com", "pinterest.com",
+)
+
+
+def cookie_retry_allowed(url: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h)
+               for h in COOKIE_RETRY_HOSTS)
+
+
+def extract_with_cookie_retry(opts: dict, url: str, download: bool):
+    """Run yt-dlp; on an anti-bot block retry with browser cookies.
+
+    Returns (info, used_browser) — used_browser is None when the
+    first, cookie-free attempt worked. Raises the last exception
+    (with a plain-language message for anti-bot/cookie failures).
+    """
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download), None
+    except Exception as exc:  # noqa: BLE001
+        if not is_antibot_error(str(exc)) or not cookie_retry_allowed(url):
+            raise
+        first_error = exc
+    tried: list[str] = []
+    cookie_notes: list[str] = []
+    for browser in cookie_candidates():
+        tried.append(browser)
+        retry_opts = dict(opts, cookiesfrombrowser=(browser,))
+        try:
+            with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                info = ydl.extract_info(url, download=download)
+            return info, browser
+        except Exception as exc:  # noqa: BLE001
+            if _is_cookie_error(str(exc)):
+                # e.g. cookie DB locked while the browser is running
+                # (yt-dlp copies it on Windows, but Chrome 127+
+                # app-bound encryption can still refuse). Say so
+                # plainly and try the next browser.
+                cookie_notes.append(
+                    f"Couldn't read {browser.capitalize()} cookies "
+                    f"(browser may be locking them — closing "
+                    f"{browser.capitalize()} and retrying can help).")
+                continue
+            if is_antibot_error(str(exc)):
+                continue  # still blocked; another browser may vouch
+            raise
+    if tried:
+        raise VideoProbeError(antibot_message(tried, cookie_notes)) \
+            from first_error
+    raise first_error
+
+
+def _combined_selector(selector: str) -> str:
+    """Rewrite a merge selector (video+audio) as combined-only.
+
+    Used when ffmpeg is missing: `best` in yt-dlp means the best
+    single file that already contains both video and audio, so no
+    merge step is needed. Keeps the requested height cap.
+    """
+    match = re.search(r"height<=(\d+)", selector or "")
+    if match:
+        return f"best[height<={match.group(1)}]/best"
+    return "best"
+
+
+def probe_video(url: str, allow_private: bool = False) -> dict:
+    """
+    Return {title, uploader, duration, options:[{label, selector, size}]}
+    options are quality choices, best first, plus an audio-only option.
+    Raises VideoProbeError with a human-readable message.
+    """
+    try:
+        validate_public_url(url, allow_private=allow_private)
+    except BlockedURLError as exc:
+        raise VideoProbeError(str(exc)) from exc
+    if not HAVE_YTDLP:
+        raise VideoProbeError(
+            "yt-dlp is not installed. Run:  pip install yt-dlp")
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True,
+            "noplaylist": True, "socket_timeout": 30}
+    try:
+        info, used_browser = extract_with_cookie_retry(
+            opts, url, download=False)
+    except VideoProbeError:
+        raise  # already plain language (anti-bot, after cookie retry)
+    except Exception as exc:  # noqa: BLE001 - plain language for the UI
+        raise VideoProbeError(friendly_error(str(exc))) from exc
+    if info is None:
+        raise VideoProbeError("No video found at that URL.")
+    if info.get("_type") == "playlist" and info.get("entries"):
+        info = next((e for e in info["entries"] if e), info)
+
+    formats = info.get("formats") or []
+    can_merge = have_ffmpeg()
+    # Collect best size estimate per height. Without ffmpeg only
+    # combined formats (video+audio in one file) are usable — offering
+    # split streams would just fail at the merge step, which is the
+    # bug this guards against.
+    by_height: dict[int, dict] = {}
+    for f in formats:
+        height = f.get("height")
+        if not height or f.get("vcodec") in (None, "none"):
+            continue
+        if not can_merge and f.get("acodec") in (None, "none"):
+            continue  # video-only stream: needs ffmpeg to add audio
+        size = f.get("filesize") or f.get("filesize_approx")
+        cur = by_height.get(height)
+        if cur is None or (size or 0) > (cur["size"] or 0):
+            by_height[height] = {"height": height, "size": size,
+                                 "fps": f.get("fps"), "ext": f.get("ext")}
+    # Add best audio size to estimates (merged downloads include audio).
+    audio_sizes = [(f.get("filesize") or f.get("filesize_approx") or 0)
+                   for f in formats
+                   if f.get("acodec") not in (None, "none")
+                   and f.get("vcodec") in (None, "none")]
+    best_audio = max(audio_sizes) if audio_sizes else 0
+
+    options = []
+    for height in sorted(by_height, reverse=True):
+        item = by_height[height]
+        if can_merge:
+            size = (item["size"] + best_audio) if item["size"] else None
+            selector = (f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]"
+                        f"/bestvideo[height<={height}]+bestaudio"
+                        f"/best[height<={height}]")
+            ext_label = "MP4"
+        else:
+            size = item["size"]  # combined file already includes audio
+            selector = f"best[height<={height}]/best"
+            ext_label = (item.get("ext") or "mp4").upper()
+        fps = f"{int(item['fps'])}fps " if item.get("fps") else ""
+        label = f"{height}p {fps}{ext_label}" + (f"  (~{human_size(size)})"
+                                                 if size else "")
+        options.append({"label": label, "selector": selector,
+                        "size": size})
+    if not options:  # audio-only source or single combined format
+        options.append({"label": "Best available", "selector": "best",
+                        "size": info.get("filesize")})
+    options.append({
+        # MP3 extraction is an ffmpeg post-process; without it the
+        # audio downloads in its original format instead of failing.
+        "label": ("Audio only (MP3)" if can_merge
+                  else "Audio only (original format)"),
+        "selector": "bestaudio/best",
+        "size": best_audio or None,
+        "audio_only": True,
+    })
+    notices = []
+    stale = ytdlp_stale_notice()
+    if stale:
+        notices.append(stale)
+    if not can_merge:
+        notices.append(FFMPEG_NOTICE)
+    if used_browser:
+        notices.append(
+            f"Site asked for a sign-in check — using your "
+            f"{used_browser.capitalize()} cookies for this download.")
+    return {
+        "title": info.get("title") or "video",
+        "uploader": info.get("uploader") or info.get("channel") or "",
+        "duration": info.get("duration"),
+        "options": options,
+        "notice": " ".join(notices) or None,
+    }
+
+
+class _StopDownload(Exception):
+    """Raised inside the progress hook to pause/cancel yt-dlp."""
+
+
+class VideoDownload:
+    """
+    Queue item with the same interface the GUI uses for file downloads
+    (filename / total_size / downloaded / progress / speed / eta /
+    status / error / start / pause / resume / cancel).
+    """
+
+    def __init__(self, url: str, dest_dir: str, title: str,
+                 selector: str, audio_only: bool = False,
+                 approx_size: int | None = None,
+                 allow_private: bool = False):
+        self.id = "v" + secrets.token_hex(8)  # audit L7
+        self.url = validate_public_url(url, allow_private=allow_private)
+        self.dest_dir = dest_dir
+        self.selector = selector
+        self.audio_only = audio_only
+        self.filename = safe_filename(
+            str(title or "video") + (".mp3" if audio_only else ".mp4"),
+            default="video.mp4")
+        self.dest_path = safe_join(dest_dir, self.filename)
+        self.status = "queued"
+        self.error: str | None = None
+        self.notice: str | None = None  # e.g. ffmpeg-missing quality cap
+        self.total_size = approx_size
+        self.downloaded = 0
+        self.segments = []          # GUI shows conn count only if non-empty
+        self._speed = 0.0
+        self._pause = threading.Event()
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def progress(self) -> float | None:
+        if not self.total_size:
+            return None
+        return min(1.0, self.downloaded / self.total_size)
+
+    @property
+    def speed(self) -> float:
+        return self._speed if self.status == "downloading" else 0.0
+
+    @property
+    def eta(self) -> float | None:
+        if not self.total_size or self._speed <= 0:
+            return None
+        return max(0.0, (self.total_size - self.downloaded) / self._speed)
+
+    # -- yt-dlp plumbing ------------------------------------------------
+    def _hook(self, d: dict) -> None:
+        if self._cancel.is_set() or self._pause.is_set():
+            raise _StopDownload()
+        if d.get("status") == "downloading":
+            self.downloaded = d.get("downloaded_bytes") or self.downloaded
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if total:
+                # Video+audio merge: totals arrive per stream; keep max.
+                self.total_size = max(self.total_size or 0, total)
+            self._speed = d.get("speed") or 0.0
+        elif d.get("status") == "finished":
+            self.downloaded = max(self.downloaded,
+                                  d.get("downloaded_bytes") or 0)
+
+    def _run(self) -> None:
+        if not HAVE_YTDLP:
+            self.status, self.error = "error", "yt-dlp not installed"
+            return
+        self.status = "downloading"
+        os.makedirs(self.dest_dir, exist_ok=True)
+        stem = os.path.splitext(self.filename)[0]
+        ff = ffmpeg_path()
+        selector = self.selector
+        if not ff and "+" in selector:
+            # Selector was picked when ffmpeg existed (or by an older
+            # version): never abort on merge — take the best combined
+            # single file at or below the requested height instead.
+            selector = _combined_selector(selector)
+            self.notice = FFMPEG_NOTICE
+        opts = {
+            "format": selector,
+            # %% escapes a literal % in the title so yt-dlp does not
+            # read %(field)s in it as a template field (audit L4).
+            "outtmpl": os.path.join(self.dest_dir,
+                                    stem.replace("%", "%%") + ".%(ext)s"),
+            "noplaylist": True,
+            "continuedl": True,        # resume partial files
+            "progress_hooks": [self._hook],
+            "quiet": True, "no_warnings": True,
+            "retries": 5, "fragment_retries": 5,
+        }
+        if ff:
+            opts["merge_output_format"] = "mp4"
+            if os.path.dirname(ff):
+                # Bundled ffmpeg.exe next to the app: point yt-dlp at
+                # it explicitly (it may not be on PATH).
+                opts["ffmpeg_location"] = os.path.dirname(ff)
+        if self.audio_only and ff:
+            opts["postprocessors"] = [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3", "preferredquality": "192"}]
+        elif self.audio_only:
+            self.notice = FFMPEG_NOTICE
+        try:
+            info, used_browser = extract_with_cookie_retry(
+                opts, self.url, download=True)
+            if used_browser and not self.notice:
+                self.notice = (
+                    f"Site asked for a sign-in check — downloaded "
+                    f"using your {used_browser.capitalize()} cookies.")
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                final = ydl.prepare_filename(info) if info else self.dest_path
+            if self.audio_only and ff:
+                final = os.path.splitext(final)[0] + ".mp3"
+            if not os.path.exists(final):
+                # Merged/converted output can land with a different
+                # extension than prepare_filename predicted; find the
+                # real file by stem rather than reporting a phantom.
+                for name in os.listdir(self.dest_dir):
+                    if os.path.splitext(name)[0] == stem and \
+                            not name.endswith(".part"):
+                        final = os.path.join(self.dest_dir, name)
+                        break
+            self.dest_path = final
+            self.filename = os.path.basename(final)
+            if os.path.exists(final):
+                self.total_size = os.path.getsize(final)
+                self.downloaded = self.total_size
+            self.status = "complete"
+        except _StopDownload:
+            self.status = "cancelled" if self._cancel.is_set() else "paused"
+        except Exception as exc:  # noqa: BLE001
+            if self._cancel.is_set():
+                self.status = "cancelled"
+            elif self._pause.is_set():
+                self.status = "paused"
+            else:
+                self.status = "error"
+                # VideoProbeError here = already plain language
+                # (anti-bot after the cookie retry ran out).
+                self.error = (str(exc) if isinstance(exc, VideoProbeError)
+                              else friendly_error(str(exc)))
+
+    # -- controls --------------------------------------------------------
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._pause.clear()
+        self._cancel.clear()
+        self.error = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def pause(self) -> None:
+        if self.status == "downloading":
+            self._pause.set()   # hook aborts; partial file kept for resume
+
+    def resume(self) -> None:
+        if self.status in ("paused", "error", "queued", "cancelled"):
+            self.start()        # continuedl picks up the .part file
+
+    def cancel(self, delete_parts: bool = False) -> None:
+        self._cancel.set()
+        self._pause.clear()
+        if self.status in ("queued", "paused"):
+            self.status = "cancelled"
+        if delete_parts:
+            stem = os.path.splitext(self.dest_path)[0]
+            for name in os.listdir(self.dest_dir) \
+                    if os.path.isdir(self.dest_dir) else []:
+                if name.startswith(os.path.basename(stem)) and \
+                        (name.endswith(".part") or ".part-" in name):
+                    try:
+                        os.remove(os.path.join(self.dest_dir, name))
+                    except OSError:
+                        pass
+
+    def wait(self, timeout: float | None = None) -> str:
+        if self._thread:
+            self._thread.join(timeout)
+        return self.status
