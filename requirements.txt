@@ -2,9 +2,10 @@
 # update the version, rebuild, retest. yt-dlp in particular needs
 # regular bumps for site changes + security fixes — the app warns
 # in the quality picker when the bundled yt-dlp is >6 months old.
-yt-dlp==2025.02.19
-# Optional, for the native app window + tray (Windows installer
-# bundles them; without them the UI opens in a browser tab):
-# pywebview==5.3.2
-# pystray==0.19.5
-# pillow==11.1.0
+yt-dlp==2026.12.12
+# For the native app window + tray (Windows installer bundles
+# them; without them the UI opens in a browser tab). The release
+# workflow installs from this file, so bump pins only here:
+pywebview==5.3.2
+pystray==0.19.5
+pillow==11.1.0

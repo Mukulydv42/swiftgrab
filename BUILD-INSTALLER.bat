@@ -51,10 +51,10 @@ rem ------------------------------------------------------------
 set "STEP=[2/6] Build tools (PyInstaller, yt-dlp, pywebview, pystray)"
 echo [2/6] Installing build tools...
 "%PYEXE%" -m ensurepip --upgrade >> "%LOG%" 2>&1
-"%PYEXE%" -m pip install "pyinstaller==6.11.1" "yt-dlp==2025.02.19" "pywebview==5.3.2" "pystray==0.19.5" "pillow==11.1.0" >> "%LOG%" 2>&1
+"%PYEXE%" -m pip install "pyinstaller==6.11.1" "yt-dlp==2026.12.12" "pywebview==5.3.2" "pystray==0.19.5" "pillow==11.1.0" >> "%LOG%" 2>&1
 if errorlevel 1 (
   echo       [!] pip reported a problem, retrying once...
-  "%PYEXE%" -m pip install "pyinstaller==6.11.1" "yt-dlp==2025.02.19" "pywebview==5.3.2" "pystray==0.19.5" "pillow==11.1.0" >> "%LOG%" 2>&1
+  "%PYEXE%" -m pip install "pyinstaller==6.11.1" "yt-dlp==2026.12.12" "pywebview==5.3.2" "pystray==0.19.5" "pillow==11.1.0" >> "%LOG%" 2>&1
   if errorlevel 1 goto :fail
 )
 echo       OK

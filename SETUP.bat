@@ -78,10 +78,10 @@ if not exist "%PYW%" set "PYW=%PYEXE%"
 rem ------------------------------------------------------------
 echo [2/6] Installing the video engine (yt-dlp)...
 "%PYEXE%" -m ensurepip --upgrade >nul 2>nul
-"%PYEXE%" -m pip install --quiet "yt-dlp==2025.02.19"
+"%PYEXE%" -m pip install --quiet "yt-dlp==2026.12.12"
 if errorlevel 1 (
   echo       [!] pip reported a problem, retrying once...
-  "%PYEXE%" -m pip install "yt-dlp==2025.02.19"
+  "%PYEXE%" -m pip install "yt-dlp==2026.12.12"
 )
 "%PYEXE%" -c "import yt_dlp; print('       OK: yt-dlp ' + yt_dlp.version.__version__)"
 if errorlevel 1 (

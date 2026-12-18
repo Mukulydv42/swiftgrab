@@ -375,6 +375,41 @@ def _combined_selector(selector: str) -> str:
     return "best"
 
 
+# Hard ceiling for a quality probe. yt-dlp's socket_timeout only
+# bounds individual socket reads; a broken extractor (e.g. a stale
+# bundled yt-dlp against a changed YouTube) can retry/stall far
+# longer, which left the UI spinning forever. The probe runs in a
+# daemon thread so we can give up and say so in plain language.
+PROBE_TIMEOUT_SECONDS = 90
+
+
+def _extract_with_timeout(opts: dict, url: str, download: bool,
+                          timeout: float = PROBE_TIMEOUT_SECONDS):
+    """extract_with_cookie_retry, but never blocks past `timeout`."""
+    result: dict = {}
+
+    def run() -> None:
+        try:
+            result["value"] = extract_with_cookie_retry(
+                opts, url, download)
+        except BaseException as exc:  # noqa: BLE001 - re-raised below
+            result["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True,
+                              name="swiftgrab-probe")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise VideoProbeError(
+            "Timed out getting the video qualities — the site took "
+            "too long to respond. Check your connection and try "
+            "again; if it keeps happening, SwiftGrab may need an "
+            "update (Settings → Updates).")
+    if "error" in result:
+        raise result["error"]
+    return result["value"]
+
+
 def probe_video(url: str, allow_private: bool = False) -> dict:
     """
     Return {title, uploader, duration, options:[{label, selector, size}]}
@@ -389,9 +424,10 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
         raise VideoProbeError(
             "yt-dlp is not installed. Run:  pip install yt-dlp")
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
-            "noplaylist": True, "socket_timeout": 30}
+            "noplaylist": True, "socket_timeout": 15,
+            "retries": 3, "extractor_retries": 2}
     try:
-        info, used_browser = extract_with_cookie_retry(
+        info, used_browser = _extract_with_timeout(
             opts, url, download=False)
     except VideoProbeError:
         raise  # already plain language (anti-bot, after cookie retry)
