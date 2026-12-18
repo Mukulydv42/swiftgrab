@@ -1,0 +1,128 @@
+name: Release
+# Builds the complete SwiftGrab-Setup.exe on a Windows runner and
+# publishes a GitHub Release with the installer, extension zip and
+# the updater package + manifest. No local Windows build needed.
+#
+# Triggers: push to main, push of a v* tag, or manual dispatch.
+# Guard: if a GitHub Release for v<engine.VERSION> already exists,
+# the build is skipped, so ordinary pushes to main don't re-release.
+# To ship a new version, bump engine.VERSION (and the other version
+# spots) and push to main - the release + tag are created for you.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.7.0 (must match engine.VERSION)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore binary assets from .b64 (text-only repo)
+        run: python decode_assets.py
+      - name: Resolve version and check it matches the code
+        shell: pwsh
+        run: |
+          $code = python -c "from engine import VERSION; print(VERSION)"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}"
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            $tag = "v$code"
+          }
+          $ver = $tag.TrimStart("v")
+          if ($ver -ne $code) { throw "Tag $tag does not match engine.VERSION $code - bump the version first." }
+          "TAG=$tag" >> $env:GITHUB_ENV
+          "VER=$ver" >> $env:GITHUB_ENV
+      - name: Guard - skip if this release already exists
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:TAG --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:TAG already exists - skipping build."
+            "SKIP_RELEASE=true" >> $env:GITHUB_ENV
+          } else {
+            Write-Host "No release $env:TAG yet - building."
+            "SKIP_RELEASE=false" >> $env:GITHUB_ENV
+          }
+          exit 0
+      - name: Install pinned build deps
+        if: env.SKIP_RELEASE != 'true'
+        run: pip install "pyinstaller==6.11.1" "yt-dlp==2025.02.19" "pywebview==5.3.2" "pystray==0.19.5" "pillow==11.1.0"
+      - name: Run tests
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          python tests/test_security.py
+          python tests/test_updater.py
+          python tests/test_migration.py
+      - name: Download ffmpeg and verify SHA-256 (gyan.dev)
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile "$env:TEMP\swiftgrab-ffmpeg.zip"
+          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256' -OutFile "$env:TEMP\swiftgrab-ffmpeg.zip.sha256"
+          $want = ((Get-Content "$env:TEMP\swiftgrab-ffmpeg.zip.sha256" -Raw) -split '\s+')[0].Trim().ToLower()
+          $got = (Get-FileHash "$env:TEMP\swiftgrab-ffmpeg.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want) { throw "ffmpeg checksum MISMATCH: got $got want $want" }
+          Expand-Archive "$env:TEMP\swiftgrab-ffmpeg.zip" -DestinationPath "$env:TEMP\swiftgrab-ffmpeg" -Force
+          $f = Get-ChildItem "$env:TEMP\swiftgrab-ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $f.FullName "ffmpeg.exe"
+          $p = Join-Path $f.DirectoryName 'ffprobe.exe'
+          if (Test-Path $p) { Copy-Item $p "ffprobe.exe" }
+      - name: Build SwiftGrab.exe + host (PyInstaller)
+        if: env.SKIP_RELEASE != 'true'
+        run: python -m PyInstaller installer/swiftgrab.spec --noconfirm --distpath dist --workpath build
+      - name: Install Inno Setup
+        if: env.SKIP_RELEASE != 'true'
+        run: choco install innosetup -y --no-progress
+      - name: Compile SwiftGrab-Setup.exe
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer\swiftgrab.iss
+          if (-not (Test-Path "installer\Output\SwiftGrab-Setup.exe")) { throw "Installer not produced" }
+          $h = (Get-FileHash "installer\Output\SwiftGrab-Setup.exe" -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Encoding ascii "installer\Output\SwiftGrab-Setup.exe.sha256" ($h + "  SwiftGrab-Setup.exe")
+      - name: Build updater package + manifest
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/${{ github.repository }}/releases/download/$env:TAG"
+          python MAKE-RELEASE.py --include-exe --version $env:VER --base-url $base --notes "SwiftGrab $env:VER"
+      - name: Package extension zip
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          $stage = "$env:TEMP\swiftgrab-extension"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          Copy-Item extension $stage -Recurse
+          Get-ChildItem $stage -Recurse -Filter *.b64 | Remove-Item -Force
+          Compress-Archive -Path $stage -DestinationPath swiftgrab-extension.zip -Force
+      - name: Publish GitHub Release
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:TAG `
+            "installer/Output/SwiftGrab-Setup.exe" `
+            "installer/Output/SwiftGrab-Setup.exe.sha256" `
+            "swiftgrab-extension.zip" `
+            "release/swiftgrab-update-$env:VER.zip" `
+            "release/manifest.json" `
+            --title "SwiftGrab $env:VER" --generate-notes
