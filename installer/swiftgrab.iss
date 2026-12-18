@@ -20,7 +20,7 @@
 ; Output: installer\Output\SwiftGrab-Setup.exe
 
 #define MyAppName "SwiftGrab"
-#define MyAppVersion "1.7.4"
+#define MyAppVersion "1.7.5"
 #define MyAppPublisher "SwiftGrab"
 #define ExtId "fdgdbakgppalnmgbofebojpbbelajbfp"
 
@@ -58,6 +58,8 @@ Source: "..\dist\swiftgrab_host.exe"; DestDir: "{app}\host"; Flags: ignoreversio
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs
 Source: "..\setup-guide-template.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
 ; Updater release tooling (v1.6.0): lets the owner publish update
 ; packages; the updater itself is bundled inside SwiftGrab.exe.
 Source: "..\MAKE-RELEASE.py"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist

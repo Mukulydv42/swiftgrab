@@ -27,7 +27,7 @@
     "nativeMessaging",
     "alarms"
   ],
-  "version": "1.7.4",
+  "version": "1.7.5",
   "content_scripts": [
     {
       "matches": [

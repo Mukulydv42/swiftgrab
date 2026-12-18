@@ -65,6 +65,7 @@ DEFAULT_UPDATE_URL = (
 ALLOWED_FILES = {
     "app.py", "engine.py", "video.py", "updater.py", "app_tkinter.py",
     "ui.html", "README.md", "SECURITY-AUDIT.md", "requirements.txt",
+    "THIRD-PARTY-NOTICES.md", "licenses/FFmpeg-LICENSE.txt",
     "SETUP.bat", "BUILD-INSTALLER.bat", "MAKE-RELEASE.py",
     "MAKE-RELEASE.bat", "setup-guide-template.html",
     "assets/logo.png", "assets/logo.ico",
