@@ -182,19 +182,18 @@ browser.
 SwiftGrab updates **itself and the browser extension together** —
 no more manual extension reloads. Settings → **Updates**:
 
-- **Update source**: defaults to the official releases
+- **Update source**: embedded official releases
   (`https://github.com/Mukulydv42/swiftgrab/releases/latest/download/manifest.json`),
-  so fresh installs update with zero setup. Paste your own
-  manifest URL to override it, or clear the field to make the
-  updater idle (nothing fetched) — a cleared field stays cleared.
+  so installs update with zero setup. It is not shown in
+  Settings and can't be changed or cleared there.
 - **Check for updates** → release notes appear → **Download
   update** (SHA-256 verified, refused on mismatch) → **Install &
   restart**. Settings, history, your API token and downloads are
   preserved; the previous version is backed up in the install
   folder (`.backup-<version>-…`) and **Restore previous version**
   rolls back. Every step is logged to `update.log`.
-- **Check automatically**: on by default, daily check against
-  the update source; never installs by itself.
+- **Check automatically**: on by default, daily check;
+  never installs by itself.
 - **Install from file**: pick a `swiftgrab-update-*.zip` from disk
   instead of a URL (same allowlist/zip-slip protections).
 - The **extension refreshes itself**: it compares its version
@@ -206,8 +205,8 @@ Only known app/extension files can be replaced by an update
 package — `settings.json`, downloads and backups are never
 touched, nothing in the package is executed during update, and
 manifest/package URLs must be HTTPS (http only for localhost
-testing). Whoever controls the manifest URL controls updates,
-so point it only at a source you trust (your own releases).
+testing). Whoever controls the embedded manifest URL controls
+updates.
 
 ### Publishing a release (for the owner) — complete exe, auto-built
 

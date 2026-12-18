@@ -27,7 +27,7 @@ UI API (used by ui.html):
     POST /api/dismiss  {probe_id}
     POST /api/action   {id, action}     pause|resume|cancel|remove
     POST /api/settings {download_dir?, segments?, max_concurrent?,
-                        update_url?, update_auto_check?}
+                        update_auto_check?}
     POST /api/open-folder
     POST /api/show                      reveal the app window
     POST /api/update/check              fetch manifest, compare
@@ -71,7 +71,7 @@ from updater import (DEFAULT_UPDATE_URL, MAX_PACKAGE_BYTES, UpdateError,
                      apply_staged,
                      audit_log, check_manifest, download_package,
                      fetch_manifest, is_newer, latest_backup, rollback,
-                     sha256_file, stage_package, validate_update_url)
+                     sha256_file, stage_package)
 from video import (COOKIE_SETTINGS, HAVE_YTDLP, VideoDownload,
                    VideoProbeError, is_video_page, probe_video,
                    set_cookie_browser)
@@ -194,12 +194,10 @@ class SwiftGrab:
         # Explicit opt-in only: allow loopback/LAN download targets
         # (audit H3 override; also used by the test suite).
         self.allow_private_urls = False
-        # Updater (v1.6.0): defaults to the official release source
-        # so fresh installs update out of the box. A user-set URL
-        # wins; explicitly clearing it in Settings sets
-        # update_url_cleared and makes the updater idle.
+        # Updater (v1.6.0): always the embedded official release
+        # source. Not user-configurable (v1.7.4) so the update
+        # link can't be accidentally cleared or changed.
         self.update_url = DEFAULT_UPDATE_URL
-        self.update_url_cleared = False
         self.update_auto_check = True
         self._update = {"status": "idle", "message": "",
                         "available": None, "staged": None,
@@ -241,16 +239,12 @@ class SwiftGrab:
         self.cookie_browser = set_cookie_browser(
             data.get("cookie_browser", "auto"))
         self.allow_private_urls = bool(data.get("allow_private_urls"))
-        self.update_url_cleared = bool(data.get("update_url_cleared"))
-        url = str(data.get("update_url") or "").strip()
-        try:
-            # User-set URL wins; empty + not explicitly cleared
-            # (fresh install, or a pre-v1.7.1 settings file that
-            # merely saved "") falls back to the official source.
-            self.update_url = validate_update_url(url) if url else (
-                "" if self.update_url_cleared else DEFAULT_UPDATE_URL)
-        except UpdateError:
-            self.update_url = ""
+        # Stored update_url/update_url_cleared from older versions
+        # are ignored (and dropped on next save): the embedded
+        # official source always wins.
+        self.update_url = DEFAULT_UPDATE_URL
+        data.pop("update_url", None)
+        data.pop("update_url_cleared", None)
         self.update_auto_check = data.get("update_auto_check", True) \
             is not False
         self._update["last_checked"] = data.get("update_last_checked")
@@ -416,22 +410,6 @@ class SwiftGrab:
                 data["cookie_browser"])
         if isinstance(data.get("allow_private_urls"), bool):
             self.allow_private_urls = data["allow_private_urls"]
-        if "update_url" in data:
-            url = str(data.get("update_url") or "").strip()
-            try:
-                self.update_url = \
-                    validate_update_url(url) if url else ""
-            except UpdateError as exc:
-                return {"ok": False, "error": str(exc),
-                        "settings": self.settings()}
-            # Explicit clear is respected across restarts (the
-            # embedded default must not re-force itself); setting
-            # any URL un-clears.
-            self.update_url_cleared = not self.update_url
-            if not self.update_url:
-                self._update.update(status="idle", available=None,
-                                    message="")
-                self._raw_settings.pop("update_available", None)
         if isinstance(data.get("update_auto_check"), bool):
             self.update_auto_check = data["update_auto_check"]
         self._save_settings()
@@ -446,8 +424,6 @@ class SwiftGrab:
                 "max_concurrent": self.manager.max_concurrent,
                 "cookie_browser": self.cookie_browser,
                 "allow_private_urls": self.allow_private_urls,
-                "update_url": self.update_url,
-                "update_url_cleared": self.update_url_cleared,
                 "update_auto_check": self.update_auto_check,
                 "version": VERSION}
 
@@ -490,12 +466,6 @@ class SwiftGrab:
                 "update": self.update_state()}
 
     def check_updates(self) -> dict:
-        if not self.update_url:
-            return {"ok": False,
-                    "error": "No update source set. Paste a manifest "
-                             "URL in Settings, or install from a "
-                             "local update zip.",
-                    "update": self.update_state()}
         self._update.update(status="checking", error=None,
                             message="Checking for updates…")
         try:
@@ -687,12 +657,12 @@ class SwiftGrab:
         os._exit(0)
 
     def start_auto_check(self) -> None:
-        """Daily check, only when a source URL is set and the
-        toggle is on. Never auto-installs."""
+        """Daily check when the toggle is on. Never
+        auto-installs."""
         def loop():
             time.sleep(60)
             while True:
-                if self.update_url and self.update_auto_check:
+                if self.update_auto_check:
                     try:
                         self.check_updates()
                     except Exception:

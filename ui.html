@@ -413,17 +413,8 @@
           <span class="update-status" id="upd-status"></span>
         </div>
         <div class="setting">
-          <div class="s-label"><b>Update source</b>
-            <span>Manifest URL (https). Defaults to the official
-              SwiftGrab releases — clear it and the updater stays
-              idle, nothing is fetched.</span></div>
-          <input type="text" id="set-update-url" spellcheck="false"
-                 placeholder="https://…/manifest.json">
-        </div>
-        <div class="setting">
           <div class="s-label"><b>Check automatically</b>
-            <span>Once a day, only when a source is set.
-              Never installs by itself.</span></div>
+            <span>Once a day. Never installs by itself.</span></div>
           <select id="set-update-auto">
             <option value="on">On</option>
             <option value="off">Off</option>
@@ -441,7 +432,7 @@
         <div class="setting">
           <div class="s-label"><b>Install from file</b>
             <span>Pick a swiftgrab update .zip from this computer
-              instead of a source URL.</span></div>
+              instead of downloading one.</span></div>
           <input type="file" id="upd-file" class="hidden-file" accept=".zip,application/zip">
           <button class="btn btn-tinted" id="upd-pick">Choose update zip…</button>
         </div>
@@ -751,8 +742,6 @@ function renderSettings(){
 let updateBusy = false;
 function renderUpdate(){
   const s = state.settings || {}, u = state.update || {};
-  const url = $("#set-update-url");
-  if (document.activeElement !== url) url.value = s.update_url || "";
   const auto = $("#set-update-auto");
   if (document.activeElement !== auto)
     auto.value = s.update_auto_check === false ? "off" : "on";
@@ -761,8 +750,7 @@ function renderUpdate(){
     $("#upd-last").textContent = "Last checked " + u.last_checked +
       ". The extension refreshes itself after an update.";
   const status = $("#upd-status");
-  status.textContent = u.message || (u.source_set ? "" :
-    "Updater idle — no source set");
+  status.textContent = u.message || "";
   status.className = "update-status" +
     (u.status === "error" ? " err" :
      u.status === "available" || u.status === "staged" ? " ok" : "");
@@ -804,8 +792,6 @@ async function updateAction(path, busyMsg){
   }
   updateBusy = false; renderUpdate(); poll();
 }
-$("#set-update-url").addEventListener("change", e =>
-  saveSettings({update_url: e.target.value.trim()}));
 $("#set-update-auto").addEventListener("change", e =>
   saveSettings({update_auto_check: e.target.value === "on"}));
 $("#upd-check").addEventListener("click", () =>

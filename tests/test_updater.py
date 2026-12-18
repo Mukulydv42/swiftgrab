@@ -333,32 +333,28 @@ with tempfile.TemporaryDirectory() as td:
           app.update_auto_check is True
           and app.settings()["update_auto_check"] is True)
     r = app.update_settings({"update_url": ""})
-    check("explicit clear makes updater idle", r["ok"] is True
-          and app.update_url == ""
-          and app.update_state()["source_set"] is False)
-    app = appmod.SwiftGrab(settings_file=settings_file)
-    check("explicit clear survives restart (not re-forced)",
-          app.update_url == "")
-    r = app.check_updates()
-    check("check with no source explains", r["ok"] is False
-          and "No update source" in r["error"])
-    # Pre-v1.7.1 settings that merely saved "" (never cleared in
-    # the UI) still pick up the embedded default.
-    legacy_file = os.path.join(td, "legacy-settings.json")
-    with open(legacy_file, "w", encoding="utf-8") as fh:
-        json.dump({"update_url": ""}, fh)
-    legacy = appmod.SwiftGrab(settings_file=legacy_file)
-    check("legacy empty source gets embedded default",
-          legacy.update_url == updater.DEFAULT_UPDATE_URL)
-    r = app.update_settings({"update_url": "http://example.com/m.json"})
-    check("http source rejected in settings", r["ok"] is False)
+    check("clearing source via API is ignored", r["ok"] is True
+          and app.update_url == updater.DEFAULT_UPDATE_URL
+          and app.update_state()["source_set"] is True)
     r = app.update_settings(
         {"update_url": "https://example.com/manifest.json"})
-    check("https source saved", r["ok"] is True
-          and app.settings()["update_url"].startswith("https"))
+    check("custom source via API is ignored", r["ok"] is True
+          and app.update_url == updater.DEFAULT_UPDATE_URL
+          and "update_url" not in app.settings())
     app = appmod.SwiftGrab(settings_file=settings_file)
-    check("user-set source wins over default after restart",
-          app.update_url == "https://example.com/manifest.json")
+    check("embedded source survives restart",
+          app.update_url == updater.DEFAULT_UPDATE_URL)
+    # Stored values from older versions (cleared flag, custom or
+    # empty URL) are ignored: the embedded default always wins.
+    for stored in ({"update_url": "", "update_url_cleared": True},
+                   {"update_url": "https://example.com/manifest.json"},
+                   {"update_url": ""}):
+        legacy_file = os.path.join(td, "legacy-settings.json")
+        with open(legacy_file, "w", encoding="utf-8") as fh:
+            json.dump(stored, fh)
+        legacy = appmod.SwiftGrab(settings_file=legacy_file)
+        check(f"stored {stored} ignored, embedded default used",
+              legacy.update_url == updater.DEFAULT_UPDATE_URL)
     check("token not in settings payload",
           "api_token" not in app.settings())
     check("update state in /api/state", "update" in app.state()
