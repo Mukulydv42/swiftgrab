@@ -85,8 +85,12 @@ ALLOWED_FILES = {
 }
 # Files MAKE-RELEASE puts in a source update package (the exes are
 # added separately with --include-exe).
+# assets/ and installer/ are build-time only and absent from frozen
+# installs; shipping them broke pre-1.7.3 updaters (ENOENT), so
+# update packages never contain them.
 RELEASE_FILES = sorted(f for f in ALLOWED_FILES
-                       if not f.endswith(".exe"))
+                       if not f.endswith(".exe")
+                       and not f.startswith(("assets/", "installer/")))
 
 _VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -392,6 +396,11 @@ def _replace_file(src: str, dest: str) -> None:
         return
     except OSError:
         pass
+    if not os.path.exists(dest):
+        # Nothing to move aside (e.g. a file the install never had,
+        # like assets/logo.png in a frozen install) — just place it.
+        os.replace(src, dest)
+        return
     aside = f"{dest}.old-{int(time.time())}"
     os.rename(dest, aside)          # running exe: rename works
     try:
@@ -450,8 +459,13 @@ def apply_staged(stage_dir: str, install_dir: str,
             dest = os.path.join(install_dir, *rel.split("/"))
             # Copy (not move) so staging survives for inspection;
             # via a temp file in the dest folder for atomicity.
+            # The dest folder may not exist yet (frozen installs have
+            # no assets/, extension/icons/, host/ …) — create it
+            # before mkstemp, which needs an existing directory.
+            dest_dir = os.path.dirname(dest) or install_dir
+            os.makedirs(dest_dir, exist_ok=True)
             fd, tmp = tempfile.mkstemp(
-                dir=os.path.dirname(dest) or install_dir,
+                dir=dest_dir,
                 prefix=".swiftgrab-update-")
             try:
                 with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
@@ -462,6 +476,12 @@ def apply_staged(stage_dir: str, install_dir: str,
             applied.append(rel)
     except Exception as exc:
         _restore(backup_dir, install_dir, backed_up)
+        # Remove files this update newly added (not in the backup),
+        # so a failed apply leaves the install as it was.
+        for rel in applied:
+            if rel not in backed_up:
+                _remove_quietly(
+                    os.path.join(install_dir, *rel.split("/")))
         audit_log(install_dir, "apply_failed_rolled_back",
                   from_version=current_version,
                   to_version=new_version, error=str(exc))

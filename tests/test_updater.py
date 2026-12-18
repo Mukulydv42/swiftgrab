@@ -255,6 +255,50 @@ with tempfile.TemporaryDirectory() as td:
     check("settings still preserved after rollback",
           open(settings).read() == settings_body)
 
+# Regression: frozen installs have no assets/ (or extension/icons/,
+# host/, installer/) folder, but update zips contain files under
+# them. Applying must create the missing parent dirs, not die with
+# ENOENT on the staging temp file (1.7.1 -> 1.7.2 bug).
+print("apply: install missing optional dirs (assets/ etc.)")
+with tempfile.TemporaryDirectory() as td:
+    install = os.path.join(td, "install")
+    os.makedirs(install)
+    with open(os.path.join(install, "app.py"), "w") as fh:
+        fh.write("# old app\n")
+    # deliberately NO assets/, extension/, host/, installer/
+    pkg = os.path.join(td, "pkg.zip")
+    make_zip(pkg, {"app.py": "# new app\n",
+                   "assets/logo.png": "PNGDATA",
+                   "assets/logo.ico": "ICODATA",
+                   "extension/icons/icon16.png": "ICON",
+                   "host/EXTENSION_ID.txt": "abc\n",
+                   "installer/README-BUILD.md": "build\n"})
+    stage = os.path.join(td, "stage")
+    updater.stage_package(pkg, stage)
+    result = updater.apply_staged(stage, install, "1.7.1", "1.7.2")
+    check("missing assets/ created and filled",
+          open(os.path.join(install, "assets", "logo.png")).read()
+          == "PNGDATA"
+          and open(os.path.join(install, "assets", "logo.ico")).read()
+          == "ICODATA")
+    check("missing nested dirs created and filled",
+          open(os.path.join(install, "extension", "icons",
+                            "icon16.png")).read() == "ICON"
+          and open(os.path.join(install, "host",
+                                "EXTENSION_ID.txt")).read() == "abc\n"
+          and open(os.path.join(install, "installer",
+                                "README-BUILD.md")).read() == "build\n")
+    check("existing file still replaced",
+          open(os.path.join(install, "app.py")).read() == "# new app\n")
+    check("backup only holds pre-existing files",
+          json.load(open(os.path.join(
+              result["backup_dir"], "backup-info.json")))["files"]
+          == ["app.py"])
+    rb = updater.rollback(install, "1.7.2")
+    check("rollback tolerates newly-added files",
+          open(os.path.join(install, "app.py")).read() == "# old app\n"
+          and rb["version"] == "1.7.1")
+
 # ---------------------------------------------------------- release
 print("MAKE-RELEASE core")
 with tempfile.TemporaryDirectory() as td:
