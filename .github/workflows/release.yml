@@ -60,7 +60,7 @@ jobs:
           exit 0
       - name: Install pinned build deps
         if: env.SKIP_RELEASE != 'true'
-        run: pip install "pyinstaller==6.11.1" "yt-dlp==2025.02.19" "pywebview==5.3.2" "pystray==0.19.5" "pillow==11.1.0"
+        run: pip install -r requirements.txt "pyinstaller==6.11.1"
       - name: Run tests
         if: env.SKIP_RELEASE != 'true'
         shell: pwsh
