@@ -38,6 +38,12 @@ import threading
 import urllib.parse
 
 try:
+    # Newest auto-updated yt-dlp (ytdlp_update.py) wins over bundled.
+    try:
+        from ytdlp_update import activate_latest
+        activate_latest()
+    except Exception:
+        pass
     import yt_dlp
     from yt_dlp.utils import DownloadError
     HAVE_YTDLP = True
@@ -52,7 +58,8 @@ from engine import (BlockedURLError, human_size, safe_filename,
 VIDEO_HOSTS = (
     "youtube.com", "youtu.be", "pinterest.", "vimeo.com", "dailymotion.com",
     "twitch.tv", "instagram.com", "facebook.com", "fb.watch", "tiktok.com",
-    "twitter.com", "x.com", "reddit.com", "soundcloud.com", "bilibili.com",
+    "twitter.com", "x.com", "reddit.com", "redd.it", "instagr.am",
+    "soundcloud.com", "bilibili.com",
 )
 DIRECT_EXTS = (".zip", ".rar", ".7z", ".tar", ".gz", ".xz", ".iso", ".exe",
                ".msi", ".dmg", ".pkg", ".deb", ".rpm", ".apk", ".pdf",
@@ -308,7 +315,8 @@ def antibot_message(tried: list[str], cookie_notes: list[str]) -> str:
 COOKIE_RETRY_HOSTS = (
     "youtube.com", "youtu.be", "vimeo.com", "dailymotion.com",
     "twitch.tv", "instagram.com", "facebook.com", "fb.watch",
-    "tiktok.com", "twitter.com", "x.com", "reddit.com",
+    "tiktok.com", "twitter.com", "x.com", "reddit.com", "redd.it",
+    "instagr.am",
     "soundcloud.com", "bilibili.com", "pinterest.com",
 )
 
@@ -410,6 +418,48 @@ def _extract_with_timeout(opts: dict, url: str, download: bool,
     return result["value"]
 
 
+def _subtitle_languages(info: dict) -> list[dict]:
+    """Available subtitle languages, manual first then auto-captions."""
+    seen, out = set(), []
+    for kind, key in (("manual", "subtitles"),
+                      ("auto", "automatic_captions")):
+        for lang, tracks in (info.get(key) or {}).items():
+            if lang in seen or not tracks:
+                continue
+            seen.add(lang)
+            name = ""
+            for t in tracks:
+                if isinstance(t, dict) and t.get("name"):
+                    name = str(t["name"]); break
+            out.append({"lang": lang, "name": name or lang,
+                        "auto": kind == "auto"})
+    out.sort(key=lambda x: (x["auto"], x["lang"] not in ("en", "en-orig"),
+                            x["lang"]))
+    return out[:40]
+
+
+def _is_playlist_url(url: str) -> bool:
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    path = urllib.parse.urlparse(url).path.lower()
+    return bool(q.get("list")) or "/playlist" in path
+
+
+def _playlist_options(can_merge: bool) -> list[dict]:
+    opts = []
+    for height in (1080, 720, 480, 360):
+        selector = (f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]"
+                    f"/bestvideo[height<={height}]+bestaudio"
+                    f"/best[height<={height}]") if can_merge else \
+            f"best[height<={height}]/best"
+        opts.append({"label": f"Up to {height}p MP4 (all videos)",
+                     "selector": selector, "size": None})
+    opts.append({"label": "Audio only (MP3, all videos)" if can_merge
+                 else "Audio only (original format, all videos)",
+                 "selector": "bestaudio/best", "size": None,
+                 "audio_only": True})
+    return opts
+
+
 def probe_video(url: str, allow_private: bool = False) -> dict:
     """
     Return {title, uploader, duration, options:[{label, selector, size}]}
@@ -423,8 +473,11 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
     if not HAVE_YTDLP:
         raise VideoProbeError(
             "yt-dlp is not installed. Run:  pip install yt-dlp")
+    playlist_url = _is_playlist_url(url)
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
-            "noplaylist": True, "socket_timeout": 15,
+            "noplaylist": not playlist_url,
+            "extract_flat": "in_playlist" if playlist_url else False,
+            "socket_timeout": 15,
             "retries": 3, "extractor_retries": 2}
     try:
         info, used_browser = _extract_with_timeout(
@@ -436,6 +489,36 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
     if info is None:
         raise VideoProbeError("No video found at that URL.")
     if info.get("_type") == "playlist" and info.get("entries"):
+        entries = []
+        for e in info["entries"]:
+            if not e:
+                continue
+            entry_url = e.get("url") or e.get("webpage_url") or ""
+            if entry_url and not entry_url.startswith("http"):
+                entry_url = "https://www.youtube.com/watch?v=" + entry_url
+            if entry_url:
+                entries.append({"url": entry_url,
+                                "title": e.get("title") or "video"})
+            if len(entries) >= 100:
+                break
+        if len(entries) > 1 or playlist_url:
+            notices = []
+            stale = ytdlp_stale_notice()
+            if stale:
+                notices.append(stale)
+            if not have_ffmpeg():
+                notices.append(FFMPEG_NOTICE)
+            return {
+                "title": info.get("title") or "Playlist",
+                "uploader": info.get("uploader") or info.get("channel") or "",
+                "duration": None,
+                "options": _playlist_options(have_ffmpeg()),
+                "notice": " ".join(notices) or None,
+                "is_playlist": True,
+                "playlist_count": len(entries),
+                "entries": entries,
+                "subtitles": [],
+            }
         info = next((e for e in info["entries"] if e), info)
 
     formats = info.get("formats") or []
@@ -509,6 +592,10 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
         "duration": info.get("duration"),
         "options": options,
         "notice": " ".join(notices) or None,
+        "is_playlist": False,
+        "playlist_count": 0,
+        "entries": [],
+        "subtitles": _subtitle_languages(info),
     }
 
 
@@ -526,12 +613,14 @@ class VideoDownload:
     def __init__(self, url: str, dest_dir: str, title: str,
                  selector: str, audio_only: bool = False,
                  approx_size: int | None = None,
-                 allow_private: bool = False):
+                 allow_private: bool = False,
+                 subtitle_lang: str | None = None):
         self.id = "v" + secrets.token_hex(8)  # audit L7
         self.url = validate_public_url(url, allow_private=allow_private)
         self.dest_dir = dest_dir
         self.selector = selector
         self.audio_only = audio_only
+        self.subtitle_lang = subtitle_lang or None
         self.filename = safe_filename(
             str(title or "video") + (".mp3" if audio_only else ".mp4"),
             default="video.mp4")
@@ -611,12 +700,33 @@ class VideoDownload:
                 # Bundled ffmpeg.exe next to the app: point yt-dlp at
                 # it explicitly (it may not be on PATH).
                 opts["ffmpeg_location"] = os.path.dirname(ff)
+        post = []
         if self.audio_only and ff:
-            opts["postprocessors"] = [{
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3", "preferredquality": "192"}]
+            post.append({"key": "FFmpegExtractAudio",
+                         "preferredcodec": "mp3",
+                         "preferredquality": "192"})
+            # Cover art + title/artist tags inside the MP3.
+            opts["writethumbnail"] = True
+            post.append({"key": "FFmpegMetadata",
+                         "add_metadata": True})
+            post.append({"key": "FFmpegThumbnailsConvertor",
+                         "format": "jpg"})
+            post.append({"key": "EmbedThumbnail",
+                         "already_have_thumbnail": False})
         elif self.audio_only:
             self.notice = FFMPEG_NOTICE
+        if self.subtitle_lang and not self.audio_only:
+            opts.update({
+                "writesubtitles": True,
+                "writeautomaticsub": True,
+                "subtitleslangs": [self.subtitle_lang],
+                "subtitlesformat": "srt/best",
+            })
+            if ff:
+                post.append({"key": "FFmpegSubtitlesConvertor",
+                             "format": "srt"})
+        if post:
+            opts["postprocessors"] = post
         try:
             info, used_browser = extract_with_cookie_retry(
                 opts, self.url, download=True)
@@ -634,7 +744,8 @@ class VideoDownload:
                 # real file by stem rather than reporting a phantom.
                 for name in os.listdir(self.dest_dir):
                     if os.path.splitext(name)[0] == stem and \
-                            not name.endswith(".part"):
+                            not name.endswith((".part", ".srt", ".vtt",
+                                              ".jpg", ".png", ".webp")):
                         final = os.path.join(self.dest_dir, name)
                         break
             self.dest_path = final

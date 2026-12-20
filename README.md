@@ -121,6 +121,17 @@ downloads still work but fall back to combined single-file formats
   audio-only MP3) → downloads into the same queue with
   progress/speed/ETA, pause/resume/cancel.
 - Add URL auto-detects video pages vs direct files.
+- **Playlists**: paste a playlist link, pick one quality, and every
+  video queues into a folder named after the playlist (up to 100).
+- **MP3 with cover + tags**: audio-only downloads embed the video
+  thumbnail and title/artist metadata.
+- **Subtitles**: tick "Download subtitles" in the quality picker and
+  choose a language; an .srt file is saved next to the video.
+- **Instagram, X/Twitter, Reddit** (incl. v.redd.it / instagr.am
+  short links) work through the same quality picker, with the
+  browser-cookie retry if a site asks for a sign-in check.
+- **yt-dlp auto-update**: weekly verified check (Settings → Updates)
+  so site changes don't break downloads between SwiftGrab releases.
 - Clear errors for unsupported or DRM-protected content.
 
 **Browser extension (Chrome / Edge) — extension-first**

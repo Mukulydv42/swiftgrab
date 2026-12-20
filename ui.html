@@ -421,6 +421,16 @@
           </select>
         </div>
         <div class="setting">
+          <div class="s-label"><b>Auto-update yt-dlp</b>
+            <span>Weekly, verified download so Instagram / X /
+              Reddit / YouTube keep working when sites change.
+              Applies on next launch.</span></div>
+          <select id="set-ytdlp-auto">
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+        <div class="setting">
           <div class="s-label"><b>Check now</b>
             <span>Downloads are verified by SHA-256 before
               anything is replaced.</span></div>
@@ -693,7 +703,17 @@ function renderPending(){
   // ready: quality picker
   selectedOption = 0;
   $("#sheet-body").dataset.ready = p.id;
-  const meta = [p.info.uploader, p.info.duration_h].filter(Boolean).join(" · ");
+  const meta = [p.info.uploader, p.info.duration_h,
+    p.info.is_playlist ? `Playlist · ${p.info.playlist_count} videos` : ""]
+    .filter(Boolean).join(" · ");
+  const subs = p.info.subtitles || [];
+  const subRow = (subs.length || p.info.is_playlist) ? `
+    <label style="display:flex;gap:8px;align-items:center;margin-top:14px">
+      <input type="checkbox" id="sheet-subs"> Download subtitles (.srt)
+      <select id="sheet-sub-lang">${(subs.length ? subs :
+        [{lang:"en",name:"English"},{lang:"hi",name:"Hindi"}])
+        .map(x => `<option value="${esc(x.lang)}">${esc(x.name)}${x.auto ? " (auto)" : ""}</option>`).join("")}
+      </select></label>` : "";
   showSheet(`
     <h2>${esc(p.info.title)}</h2>
     ${meta ? `<p class="sub">${esc(meta)}</p>` : ""}
@@ -704,10 +724,10 @@ function renderPending(){
         <span>${esc(o.label.replace(/\s*\(~[^)]*\)\s*$/, ""))}</span>
         ${o.size_h ? `<span class="o-size">~${esc(o.size_h)}</span>` : ""}
       </button>`).join("")}
-    </div>
+    </div>${subRow}
     <div class="sheet-actions">
       <button class="btn btn-gray" onclick="dismissSheet()">Cancel</button>
-      <button class="btn btn-primary" id="sheet-download">Download</button>
+      <button class="btn btn-primary" id="sheet-download">${p.info.is_playlist ? "Download all" : "Download"}</button>
     </div>`);
   document.querySelectorAll(".option").forEach(o =>
     o.addEventListener("click", () => {
@@ -716,8 +736,13 @@ function renderPending(){
         x.classList.toggle("selected", x === o));
     }));
   $("#sheet-download").addEventListener("click", async () => {
-    await api("/api/pick", {probe_id: p.id, option: selectedOption});
-    hideSheet(); toast("Download started."); poll();
+    const subBox = $("#sheet-subs"), subLang = $("#sheet-sub-lang");
+    const res = await api("/api/pick", {probe_id: p.id,
+      option: selectedOption,
+      subtitle_lang: subBox && subBox.checked && subLang ? subLang.value : null});
+    hideSheet();
+    toast(res && res.count ? `${res.count} downloads started.` : "Download started.");
+    poll();
   });
 }
 
@@ -742,6 +767,9 @@ function renderSettings(){
 let updateBusy = false;
 function renderUpdate(){
   const s = state.settings || {}, u = state.update || {};
+  const ytdlpAuto = $("#set-ytdlp-auto");
+  if (ytdlpAuto && document.activeElement !== ytdlpAuto)
+    ytdlpAuto.value = s.ytdlp_auto_update === false ? "off" : "on";
   const auto = $("#set-update-auto");
   if (document.activeElement !== auto)
     auto.value = s.update_auto_check === false ? "off" : "on";
@@ -794,6 +822,8 @@ async function updateAction(path, busyMsg){
 }
 $("#set-update-auto").addEventListener("change", e =>
   saveSettings({update_auto_check: e.target.value === "on"}));
+$("#set-ytdlp-auto").addEventListener("change", e =>
+  saveSettings({ytdlp_auto_update: e.target.value === "on"}));
 $("#upd-check").addEventListener("click", () =>
   updateAction("/api/update/check", "Checking for updates…"));
 $("#upd-download").addEventListener("click", () =>

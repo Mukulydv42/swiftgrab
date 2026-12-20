@@ -63,7 +63,8 @@ DEFAULT_UPDATE_URL = (
 # ignored — in particular settings.json, update.log, backups and
 # downloaded files can never be overwritten by a package.
 ALLOWED_FILES = {
-    "app.py", "engine.py", "video.py", "updater.py", "app_tkinter.py",
+    "app.py", "engine.py", "video.py", "updater.py",
+    "ytdlp_update.py", "app_tkinter.py",
     "ui.html", "README.md", "SECURITY-AUDIT.md", "requirements.txt",
     "THIRD-PARTY-NOTICES.md", "licenses/FFmpeg-LICENSE.txt",
     "SETUP.bat", "BUILD-INSTALLER.bat", "MAKE-RELEASE.py",

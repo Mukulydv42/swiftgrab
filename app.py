@@ -199,6 +199,7 @@ class SwiftGrab:
         # link can't be accidentally cleared or changed.
         self.update_url = DEFAULT_UPDATE_URL
         self.update_auto_check = True
+        self.ytdlp_auto_update = True
         self._update = {"status": "idle", "message": "",
                         "available": None, "staged": None,
                         "last_checked": None, "error": None}
@@ -246,6 +247,8 @@ class SwiftGrab:
         data.pop("update_url", None)
         data.pop("update_url_cleared", None)
         self.update_auto_check = data.get("update_auto_check", True) \
+            is not False
+        self.ytdlp_auto_update = data.get("ytdlp_auto_update", True) \
             is not False
         self._update["last_checked"] = data.get("update_last_checked")
         avail = data.get("update_available")
@@ -356,18 +359,50 @@ class SwiftGrab:
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True, "probing": True, "probe_id": probe_id}
 
-    def pick(self, probe_id: str, option_index: int) -> dict:
+    def pick(self, probe_id: str, option_index: int,
+             subtitle_lang: str | None = None) -> dict:
         with self._lock:
             entry = self.pending.pop(probe_id, None)
         if not entry or entry["status"] != "ready":
             return {"ok": False, "error": "That video is no longer pending."}
         info = entry["info"]
         opt = info["options"][max(0, min(option_index, len(info["options"]) - 1))]
+        # Only allow a subtitle language the probe actually offered
+        # (playlists: common codes, each video uses it if available).
+        allowed = {x["lang"] for x in info.get("subtitles") or []}
+        if info.get("is_playlist"):
+            allowed |= {"en", "hi", "en-orig"}
+        sub = subtitle_lang if subtitle_lang in allowed else None
+        if info.get("is_playlist") and info.get("entries"):
+            from engine import safe_filename, safe_join
+            folder = safe_join(self.download_dir, safe_filename(
+                info["title"], default="Playlist"))
+            os.makedirs(folder, exist_ok=True)
+            ids = []
+            for item in info["entries"][:100]:
+                try:
+                    dl = VideoDownload(
+                        item["url"], folder, item["title"],
+                        opt["selector"],
+                        audio_only=bool(opt.get("audio_only")),
+                        allow_private=self.allow_private_urls,
+                        subtitle_lang=sub)
+                except Exception:
+                    continue
+                with self.manager._lock:
+                    self.manager.downloads.append(dl)
+                ids.append(dl.id)
+            if not ids:
+                return {"ok": False,
+                        "error": "No downloadable videos in that playlist."}
+            return {"ok": True, "id": ids[0], "ids": ids,
+                    "count": len(ids)}
         dl = VideoDownload(entry["url"], self.download_dir, info["title"],
                            opt["selector"],
                            audio_only=bool(opt.get("audio_only")),
                            approx_size=opt.get("size"),
-                           allow_private=self.allow_private_urls)
+                           allow_private=self.allow_private_urls,
+                           subtitle_lang=sub)
         with self.manager._lock:
             self.manager.downloads.append(dl)
         return {"ok": True, "id": dl.id}
@@ -412,6 +447,8 @@ class SwiftGrab:
             self.allow_private_urls = data["allow_private_urls"]
         if isinstance(data.get("update_auto_check"), bool):
             self.update_auto_check = data["update_auto_check"]
+        if isinstance(data.get("ytdlp_auto_update"), bool):
+            self.ytdlp_auto_update = data["ytdlp_auto_update"]
         self._save_settings()
         return {"ok": True, "settings": self.settings()}
 
@@ -425,6 +462,7 @@ class SwiftGrab:
                 "cookie_browser": self.cookie_browser,
                 "allow_private_urls": self.allow_private_urls,
                 "update_auto_check": self.update_auto_check,
+                "ytdlp_auto_update": self.ytdlp_auto_update,
                 "version": VERSION}
 
     def open_folder(self) -> dict:
@@ -662,6 +700,13 @@ class SwiftGrab:
         def loop():
             time.sleep(60)
             while True:
+                if self.ytdlp_auto_update:
+                    try:
+                        from ytdlp_update import maybe_update
+                        import yt_dlp as _yd
+                        maybe_update(_yd.version.__version__)
+                    except Exception:
+                        pass
                 if self.update_auto_check:
                     try:
                         self.check_updates()
@@ -704,6 +749,9 @@ class SwiftGrab:
                     "duration_h": human_time(info["duration"])
                                   if info.get("duration") else "",
                     "notice": info.get("notice"),
+                    "is_playlist": bool(info.get("is_playlist")),
+                    "playlist_count": info.get("playlist_count") or 0,
+                    "subtitles": info.get("subtitles") or [],
                     "options": [{
                         "label": o["label"],
                         "size_h": human_size(o["size"]) if o.get("size") else None,
@@ -899,8 +947,12 @@ def make_handler(app: SwiftGrab):
                         url, force_video=bool(data.get("force_video")))
                     self._json(200 if result["ok"] else 400, result)
                 elif path == "/api/pick":
-                    self._json(200, app.pick(str(data["probe_id"]),
-                                             int(data.get("option", 0))))
+                    self._json(200, app.pick(
+                        str(data["probe_id"]),
+                        int(data.get("option", 0)),
+                        subtitle_lang=(str(data["subtitle_lang"])
+                                       if data.get("subtitle_lang")
+                                       else None)))
                 elif path == "/api/dismiss":
                     self._json(200, app.dismiss(str(data["probe_id"])))
                 elif path == "/api/action":

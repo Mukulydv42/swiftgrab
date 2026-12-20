@@ -322,11 +322,20 @@
       `<button class="opt${i === 0 ? " sel" : ""}" data-i="${i}">
          <span class="tick">✓</span><span class="lab">${esc(o.label)}</span>
          <span class="size">${esc(o.size_h || "")}</span></button>`).join("");
+    const subs = info.subtitles || [];
+    const subRow = (subs.length || info.is_playlist)
+      ? `<label style="display:flex;gap:6px;align-items:center;margin:8px 0">
+           <input type="checkbox" id="subs"> Subtitles (.srt)
+           <select id="sub-lang">${(subs.length ? subs :
+             [{lang:"en",name:"English"},{lang:"hi",name:"Hindi"}])
+             .map((x) => `<option value="${esc(x.lang)}">${esc(x.name)}${x.auto ? " (auto)" : ""}</option>`).join("")}
+           </select></label>` : "";
     sheetHTML(
-      `<div class="sub">${esc(info.title)}${info.uploader
+      `<div class="sub">${esc(info.title)}${info.is_playlist
+          ? " · Playlist · " + info.playlist_count + " videos" : ""}${info.uploader
           ? " · " + esc(info.uploader) : ""}${info.duration_h
           ? " · " + esc(info.duration_h) : ""}</div>
-       <div class="opts">${opts}</div>
+       <div class="opts">${opts}</div>${subRow}
        ${info.notice ? `<div class="notice">${esc(info.notice)}</div>` : ""}
        <div class="row"><button class="primary" id="go">Download</button></div>`,
       "Choose quality");
@@ -343,8 +352,12 @@
     if (!sheet) return;
     const btn = sheet.root.querySelector("#go");
     if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
+    const subBox = sheet.root.querySelector("#subs");
+    const subLang = sheet.root.querySelector("#sub-lang");
     const resp = await api("POST", "/api/pick",
-      { probe_id: sheet.probeId, option: sheet.sel });
+      { probe_id: sheet.probeId, option: sheet.sel,
+        subtitle_lang: subBox && subBox.checked && subLang
+          ? subLang.value : null });
     if (!sheet) return;
     if (!resp.ok || !resp.data || !resp.data.id) {
       sheetHTML(`<div class="err">${esc((resp.data && resp.data.error) ||
