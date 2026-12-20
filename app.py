@@ -387,15 +387,21 @@ class SwiftGrab:
                              "wait a moment."}
         probe_id = secrets.token_hex(8)  # audit L7
         entry = {"id": probe_id, "url": url, "status": "probing",
-                 "info": None, "error": None}
+                 "info": None, "error": None,
+                 "stage": "Contacting the site\u2026",
+                 "started_at": time.monotonic()}
         with self._lock:
             self.pending[probe_id] = entry
 
         def work():
             try:
+                def stage(text):
+                    if entry["status"] == "probing":
+                        entry["stage"] = text
                 info = probe_video(url,
                                    allow_private=self.allow_private_urls,
-                                   want_playlist=want_playlist)
+                                   want_playlist=want_playlist,
+                                   stage=stage)
                 if not info or not info.get("options"):
                     raise VideoProbeError(
                         "No downloadable qualities found at that link.")
@@ -802,8 +808,18 @@ class SwiftGrab:
         with self._lock:
             entries = list(self.pending.values())
         for e in entries:
+            # Belt-and-braces watchdog: a probe must never report
+            # "probing" forever, whatever hung underneath.
+            if e["status"] == "probing" and e.get("started_at") and \
+                    time.monotonic() - e["started_at"] > 55:
+                e["status"] = "error"
+                e["error"] = ("Timed out getting the qualities \u2014 "
+                              "the site took too long. Try again; "
+                              "for Instagram/X, being signed in in "
+                              "your browser helps.")
             item = {"id": e["id"], "url": e["url"], "status": e["status"],
-                    "error": e["error"], "info": None}
+                    "error": e["error"], "info": None,
+                    "stage": e.get("stage")}
             if e["info"]:
                 info = e["info"]
                 item["info"] = {

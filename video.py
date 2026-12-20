@@ -35,6 +35,7 @@ import secrets
 import shutil
 import sys
 import threading
+import time
 import urllib.parse
 
 try:
@@ -238,16 +239,28 @@ _ANTIBOT_NEEDLES = ("sign in to confirm you're not a bot",
                     "rate-limit reached", "rate limit reached",
                     "empty media response", "checkpoint required",
                     "requested content is not available",
-                    "unable to extract", "requested format is not available",
-                    "no video formats found", "unsupported url",
-                    "no video could be found", "this tweet is unavailable",
                     "account authentication is required",
                     "authentication is required", "use --cookies")
+# Generic extractor failures. These used to trigger the cookie retry
+# on every site, turning a fast "couldn't extract" into a sequential
+# 4-browser cookie marathon that blew the whole probe budget and
+# looked like an infinite "Getting qualities..." spinner (IG/X,
+# v1.8.5). Only Instagram reports its login gate this way, so only
+# Instagram gets the generic needles.
+_IG_GENERIC_NEEDLES = ("unable to extract",
+                       "requested format is not available",
+                       "no video formats found", "unsupported url",
+                       "no video could be found")
 
 
-def is_antibot_error(message: str) -> bool:
+def is_antibot_error(message: str, url: str | None = None) -> bool:
     low = str(message).lower()
-    return any(needle in low for needle in _ANTIBOT_NEEDLES)
+    if any(needle in low for needle in _ANTIBOT_NEEDLES):
+        return True
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower()
+    if host.endswith("instagram.com") or host.endswith("instagr.am"):
+        return any(needle in low for needle in _IG_GENERIC_NEEDLES)
+    return False
 
 
 def _browser_profile_dirs() -> dict[str, list[str]]:
@@ -287,9 +300,13 @@ def _browser_profile_dirs() -> dict[str, list[str]]:
 def cookie_candidates(setting: str | None = None) -> list[str]:
     """Browsers to retry with, in order, for the given setting.
 
-    Auto puts browsers whose profile folder actually exists first
-    (edge → chrome → brave → firefox), then the rest — detection can
-    miss portable/renamed profiles, and a missing browser fails fast.
+    Auto returns only browsers whose profile folder actually exists.
+    Trying browsers that are not even installed (the old behaviour)
+    burned the probe budget on doomed cookie extractions. Firefox
+    goes first when present: Chrome/Edge app-bound encryption can
+    make their cookies undecryptable for other apps, Firefox's are
+    readable. Then edge → chrome → brave (the user's daily browser
+    is usually Edge, so it leads the Chromium group).
     """
     setting = (setting or _cookie_setting).lower()
     if setting == "off":
@@ -299,16 +316,52 @@ def cookie_candidates(setting: str | None = None) -> list[str]:
     dirs = _browser_profile_dirs()
     installed = [b for b in COOKIE_BROWSERS
                  if any(os.path.isdir(d) for d in dirs.get(b, []))]
-    return installed + [b for b in COOKIE_BROWSERS if b not in installed]
+    order = ("firefox", "edge", "chrome", "brave")
+    return [b for b in order if b in installed]
 
 
 def _is_cookie_error(message: str) -> bool:
-    """yt-dlp couldn't read the browser's cookie database."""
+    """yt-dlp couldn't read/decrypt the browser's cookie database.
+    Covers locked DBs and Chrome/Edge app-bound encryption
+    ("Failed to decrypt with DPAPI", v20 cookies)."""
     low = str(message).lower()
+    if any(needle in low for needle in
+           ("app-bound", "app bound", "dpapi", "could not copy",
+            "failed to decrypt", "could not decrypt")):
+        return True
     return "cookie" in low and any(
         needle in low for needle in
         ("could not", "failed", "unable", "locked", "permission",
          "decrypt", "no such", "not found", "does not exist"))
+
+
+# Browsers whose cookies proved unreadable (locked / app-bound
+# encrypted) or hung during extraction. Retrying them on every
+# probe is what made IG/X spin: extraction copies + decrypts the
+# whole cookie DB and can take tens of seconds before failing.
+# Remember for 30 min and skip straight past them.
+_cookie_failure_cache: dict[str, tuple[float, str]] = {}
+COOKIE_FAILURE_TTL = 1800.0
+_cookie_cache_lock = threading.Lock()
+
+
+def _remember_cookie_failure(browser: str, note: str) -> None:
+    with _cookie_cache_lock:
+        _cookie_failure_cache[browser] = (time.monotonic(), note)
+
+
+def _cached_cookie_failure(browser: str) -> str | None:
+    with _cookie_cache_lock:
+        hit = _cookie_failure_cache.get(browser)
+        if hit and time.monotonic() - hit[0] < COOKIE_FAILURE_TTL:
+            return hit[1]
+        _cookie_failure_cache.pop(browser, None)
+    return None
+
+
+def clear_cookie_failure_cache() -> None:
+    with _cookie_cache_lock:
+        _cookie_failure_cache.clear()
 
 
 def antibot_message(tried: list[str], cookie_notes: list[str]) -> str:
@@ -344,44 +397,171 @@ def cookie_retry_allowed(url: str) -> bool:
                for h in COOKIE_RETRY_HOSTS)
 
 
-def extract_with_cookie_retry(opts: dict, url: str, download: bool):
+# Per-attempt hard caps for probes (download=False). A single
+# yt-dlp attempt can stall far past socket_timeout: extractors make
+# many requests, and cookie extraction copies/decrypts the whole
+# browser cookie DB (Edge/Chrome app-bound encryption can hang or
+# fail slowly while the browser is running). The old code ran the
+# no-cookie attempt plus up to FOUR browser attempts sequentially
+# inside one 60s budget, so IG/X probes always blew the budget and
+# spun on "Getting qualities..." with no error and no qualities.
+# Now: 20s first attempt, max 2 installed browsers at 15s each,
+# 45s total deadline, stage text for the UI, and known-broken
+# cookie browsers are cached and skipped.
+FIRST_ATTEMPT_TIMEOUT = 20.0
+COOKIE_ATTEMPT_TIMEOUT = 15.0
+MAX_COOKIE_BROWSERS = 2
+# Hosts that commonly hang/gate without sign-in: if the first
+# attempt times out there, still try cookies before giving up.
+_LOGIN_GATED_HOSTS = ("instagram.com", "instagr.am", "x.com",
+                      "twitter.com", "reddit.com", "redd.it")
+
+
+class _AttemptTimeout(Exception):
+    pass
+
+
+def _run_attempt(opts: dict, url: str, download: bool,
+                 timeout: float | None):
+    """One yt-dlp extraction, hard-capped at `timeout` seconds
+    (None = no cap, used for real downloads). The worker is a
+    daemon thread; on timeout we abandon it rather than block."""
+    if timeout is None:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download)
+    result: dict = {}
+
+    def run() -> None:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                result["value"] = ydl.extract_info(url, download=download)
+        except BaseException as exc:  # noqa: BLE001 - re-raised below
+            result["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True,
+                              name="swiftgrab-attempt")
+    worker.start()
+    worker.join(max(0.1, timeout))
+    if worker.is_alive():
+        raise _AttemptTimeout()
+    if "error" in result:
+        raise result["error"]
+    return result.get("value")
+
+
+def _timeout_message(url: str) -> str:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    site = ("Instagram" if "instagram" in host or "instagr" in host
+            else "X" if host.endswith(("x.com", "twitter.com"))
+            else "The site")
+    return (f"{site} took too long to respond, so SwiftGrab stopped "
+            f"instead of loading forever. Try again in a minute; "
+            f"for Instagram/X, being signed in in your browser "
+            f"helps. If it keeps timing out, update SwiftGrab "
+            f"(Settings \u2192 Updates).")
+
+
+def extract_with_cookie_retry(opts: dict, url: str, download: bool,
+                              deadline: float | None = None,
+                              stage=None):
     """Run yt-dlp; on an anti-bot block retry with browser cookies.
 
     Returns (info, used_browser) — used_browser is None when the
     first, cookie-free attempt worked. Raises the last exception
     (with a plain-language message for anti-bot/cookie failures).
+    Probes (download=False) are hard-capped per attempt and by
+    `deadline` (monotonic); real downloads are uncapped.
+    `stage(text)` reports progress for the UI spinner.
     """
+    def remaining() -> float | None:
+        if download:
+            return None
+        if deadline is None:
+            return FIRST_ATTEMPT_TIMEOUT
+        return deadline - time.monotonic()
+
+    def cap(limit: float) -> float | None:
+        if download:
+            return None
+        left = remaining()
+        return max(0.1, min(limit, left)) if left is not None else limit
+
+    def say(text: str) -> None:
+        if stage:
+            try:
+                stage(text)
+            except Exception:
+                pass
+
+    say("Contacting the site\u2026")
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            return ydl.extract_info(url, download=download), None
+        return _run_attempt(opts, url, download,
+                            cap(FIRST_ATTEMPT_TIMEOUT)), None
+    except _AttemptTimeout:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        gated = any(host == h or host.endswith("." + h)
+                    for h in _LOGIN_GATED_HOSTS)
+        if not gated or not cookie_retry_allowed(url):
+            raise VideoProbeError(_timeout_message(url))
+        first_error = VideoProbeError(_timeout_message(url))
+        say("Site is slow without a sign-in \u2014 trying your "
+            "browser cookies\u2026")
     except Exception as exc:  # noqa: BLE001
-        if not is_antibot_error(str(exc)) or not cookie_retry_allowed(url):
+        if not is_antibot_error(str(exc), url) \
+                or not cookie_retry_allowed(url):
             raise
         first_error = exc
+
     tried: list[str] = []
     cookie_notes: list[str] = []
-    for browser in cookie_candidates():
+    candidates = cookie_candidates()  # cap applies to attempts tried, below
+    if not candidates and _cookie_setting != "off":
+        cookie_notes.append(
+            "No signed-in browser profile was found to borrow "
+            "cookies from.")
+    for browser in candidates:
+        left = remaining()
+        if left is not None and left <= 1.0:
+            break  # deadline spent; fail with what we know
+        cached = _cached_cookie_failure(browser)
+        if cached and _cookie_setting == "auto":
+            cookie_notes.append(cached)
+            continue
+        if len(tried) >= MAX_COOKIE_BROWSERS:
+            break
         tried.append(browser)
+        say(f"Site asked for a sign-in \u2014 trying your "
+            f"{browser.capitalize()} cookies\u2026")
         retry_opts = dict(opts, cookiesfrombrowser=(browser,))
         try:
-            with yt_dlp.YoutubeDL(retry_opts) as ydl:
-                info = ydl.extract_info(url, download=download)
+            info = _run_attempt(retry_opts, url, download,
+                                cap(COOKIE_ATTEMPT_TIMEOUT))
             return info, browser
+        except _AttemptTimeout:
+            note = (f"Reading {browser.capitalize()} cookies timed "
+                    f"out (the browser may be locking/encrypting "
+                    f"them \u2014 closing {browser.capitalize()} "
+                    f"and retrying can help).")
+            cookie_notes.append(note)
+            _remember_cookie_failure(browser, note)
+            continue
         except Exception as exc:  # noqa: BLE001
             if _is_cookie_error(str(exc)):
-                # e.g. cookie DB locked while the browser is running
-                # (yt-dlp copies it on Windows, but Chrome 127+
-                # app-bound encryption can still refuse). Say so
-                # plainly and try the next browser.
-                cookie_notes.append(
-                    f"Couldn't read {browser.capitalize()} cookies "
-                    f"(browser may be locking them — closing "
-                    f"{browser.capitalize()} and retrying can help).")
+                # Locked DB or app-bound encryption (Chrome/Edge
+                # v20 cookies can't be decrypted by other apps).
+                note = (f"Couldn't read {browser.capitalize()} "
+                        f"cookies \u2014 {browser.capitalize()} "
+                        f"locks/encrypts them while it runs. "
+                        f"Closing {browser.capitalize()} and "
+                        f"retrying, or signing in with Firefox, "
+                        f"can help.")
+                cookie_notes.append(note)
+                _remember_cookie_failure(browser, note)
                 continue
-            if is_antibot_error(str(exc)):
+            if is_antibot_error(str(exc), url):
                 continue  # still blocked; another browser may vouch
             raise
-    if tried:
+    if tried or cookie_notes:
         raise VideoProbeError(antibot_message(tried, cookie_notes)) \
             from first_error
     raise first_error
@@ -405,34 +585,18 @@ def _combined_selector(selector: str) -> str:
 # bundled yt-dlp against a changed YouTube) can retry/stall far
 # longer, which left the UI spinning forever. The probe runs in a
 # daemon thread so we can give up and say so in plain language.
-PROBE_TIMEOUT_SECONDS = 60
+PROBE_TIMEOUT_SECONDS = 45
 
 
 def _extract_with_timeout(opts: dict, url: str, download: bool,
-                          timeout: float = PROBE_TIMEOUT_SECONDS):
-    """extract_with_cookie_retry, but never blocks past `timeout`."""
-    result: dict = {}
-
-    def run() -> None:
-        try:
-            result["value"] = extract_with_cookie_retry(
-                opts, url, download)
-        except BaseException as exc:  # noqa: BLE001 - re-raised below
-            result["error"] = exc
-
-    worker = threading.Thread(target=run, daemon=True,
-                              name="swiftgrab-probe")
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        raise VideoProbeError(
-            "Timed out getting the video qualities — the site took "
-            "too long to respond. Check your connection and try "
-            "again; if it keeps happening, SwiftGrab may need an "
-            "update (Settings → Updates).")
-    if "error" in result:
-        raise result["error"]
-    return result["value"]
+                          timeout: float = PROBE_TIMEOUT_SECONDS,
+                          stage=None):
+    """extract_with_cookie_retry under a total probe deadline.
+    Per-attempt caps live in extract_with_cookie_retry; this sets
+    the overall budget so attempts can never sum past it."""
+    deadline = None if download else time.monotonic() + timeout
+    return extract_with_cookie_retry(opts, url, download,
+                                     deadline=deadline, stage=stage)
 
 
 def _subtitle_languages(info: dict) -> list[dict]:
@@ -527,7 +691,7 @@ def normalize_video_url(url: str) -> str:
 
 
 def probe_video(url: str, allow_private: bool = False,
-                want_playlist: bool = False) -> dict:
+                want_playlist: bool = False, stage=None) -> dict:
     """
     Return {title, uploader, duration, options:[{label, selector, size}]}
     options are quality choices, best first, plus an audio-only option.
@@ -554,8 +718,8 @@ def probe_video(url: str, allow_private: bool = False,
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": not playlist_url,
             "extract_flat": "in_playlist" if playlist_url else False,
-            "socket_timeout": 10,
-            "retries": 1, "extractor_retries": 1,
+            "socket_timeout": 8,
+            "retries": 0, "extractor_retries": 0,
             # IG often lists only combined/DASH formats yt-dlp's
             # default selector rejects during extraction, surfacing
             # as "Requested format is not available" before we ever
@@ -563,7 +727,7 @@ def probe_video(url: str, allow_private: bool = False,
             "ignore_no_formats_error": True}
     try:
         info, used_browser = _extract_with_timeout(
-            opts, url, download=False)
+            opts, url, download=False, stage=stage)
     except VideoProbeError:
         raise  # already plain language (anti-bot, after cookie retry)
     except Exception as exc:  # noqa: BLE001 - plain language for the UI

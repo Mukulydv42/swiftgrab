@@ -159,11 +159,16 @@ for raw, want in (
 r, o = probe_mock("https://www.instagram.com/user/reel/ABC/?igsh=z", single)
 check("probe ignores format errors (IG)",
       o.get("ignore_no_formats_error") is True and r["options"])
-check("probe timeout capped 60s", video.PROBE_TIMEOUT_SECONDS <= 60)
+check("probe timeout capped 45s", video.PROBE_TIMEOUT_SECONDS <= 45)
+# v1.8.6: generic extract failures cookie-retry ONLY on Instagram
+# (its login gate in disguise); elsewhere they must fail fast
+# instead of starting a 4-browser cookie marathon that spins.
 for msg in ("ERROR: Unable to extract video",
             "ERROR: Requested format is not available"):
-    check(f"extract failure cookie-retries: {msg[7:30]}",
-          video.is_antibot_error(msg))
+    check(f"IG extract failure cookie-retries: {msg[7:30]}",
+          video.is_antibot_error(msg, "https://www.instagram.com/reel/A/"))
+    check(f"X extract failure fails fast: {msg[7:30]}",
+          not video.is_antibot_error(msg, "https://x.com/u/status/1"))
 
 check("Reddit auth-required cookie-retries",
       video.is_antibot_error("Account authentication is required. Use --cookies-from-browser"))

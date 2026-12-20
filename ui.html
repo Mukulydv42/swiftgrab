@@ -693,9 +693,18 @@ function renderPending(){
       $("#sheet-body").dataset.ready === p.id) return;
   sheetProbeId = p.id;
   if (p.status === "probing"){
+    if (!renderPending.probeSince || renderPending.probeId !== p.id){
+      renderPending.probeSince = Date.now(); renderPending.probeId = p.id;
+    }
+    if (Date.now() - renderPending.probeSince > 55000){
+      renderPending.probeSince = 0;
+      api("/api/dismiss", {probe_id: p.id}); hideSheet();
+      toast("Timed out getting the qualities — the site took too long. Try again.");
+      return;
+    }
     $("#sheet-body").dataset.ready = "";
     showSheet(`<div class="spinner"></div>
-      <h2 style="text-align:center">Fetching video info…</h2>
+      <h2 style="text-align:center">${esc(p.stage || "Fetching video info…")}</h2>
       <p class="sub" style="text-align:center;word-break:break-all">${esc(p.url)}</p>
       <div class="sheet-actions"><button class="btn btn-gray" onclick="dismissSheet()">Cancel</button></div>`);
     return;

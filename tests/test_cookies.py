@@ -53,6 +53,7 @@ class FakeYDL:
 
 def run(script, setting="auto"):
     FakeYDL.script, FakeYDL.calls = script, []
+    video.clear_cookie_failure_cache()
     set_cookie_browser(setting)
     real = video.yt_dlp.YoutubeDL
     video.yt_dlp.YoutubeDL = FakeYDL
@@ -61,6 +62,17 @@ def run(script, setting="auto"):
     finally:
         video.yt_dlp.YoutubeDL = real
         set_cookie_browser("auto")
+
+
+# Pretend all four browsers are installed (auto = installed only,
+# Firefox first since its cookies aren't app-bound encrypted).
+import tempfile as _tf
+_profile_tmp = _tf.mkdtemp()
+for _b in ("edge", "chrome", "brave", "firefox"):
+    os.makedirs(os.path.join(_profile_tmp, _b))
+video._browser_profile_dirs = lambda: {
+    b: [os.path.join(_profile_tmp, b)]
+    for b in ("edge", "chrome", "brave", "firefox")}
 
 
 def check(name, cond):
@@ -84,10 +96,9 @@ check("antibot msg says what was tried",
 # candidates
 check("off -> no candidates", cookie_candidates("off") == [])
 check("pinned browser", cookie_candidates("edge") == ["edge"])
-check("auto order edge first", cookie_candidates("auto")[0] in
-      ("edge", "chrome", "brave", "firefox")
-      and set(cookie_candidates("auto")) ==
-      {"edge", "chrome", "brave", "firefox"})
+check("auto = installed only, firefox first",
+      cookie_candidates("auto") ==
+      ["firefox", "edge", "chrome", "brave"])
 
 # happy path: no cookies needed
 info, used = run({None: ("ok", {"title": "t"})})
@@ -109,7 +120,8 @@ try:
 except VideoProbeError as exc:
     check("all blocked raises friendly",
           "anti-bot" in str(exc) and "VPN" in str(exc)
-          and "retried with your" in str(exc))
+          and "retried with your" in str(exc)
+          and len(FakeYDL.calls) == 3)  # first + max 2 browsers
 
 # cookie DB locked on first browser, next browser works
 order = cookie_candidates("auto")
@@ -128,7 +140,7 @@ try:
     check("all cookie-locked raises", False)
 except VideoProbeError as exc:
     check("cookie-locked note is plain",
-          "Couldn't read" in str(exc) and "closing" in str(exc))
+          "Couldn't read" in str(exc) and "losing" in str(exc))
 
 # setting Off: no retry, original error propagates
 try:
