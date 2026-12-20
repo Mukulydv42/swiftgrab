@@ -563,7 +563,7 @@ async function add(forceVideo){
   const input = $("#url"), url = input.value.trim();
   if (!url){ input.focus(); return; }
   if (!/^https?:\/\//i.test(url)){ toast("Paste a full http:// or https:// link."); return; }
-  const r = await api("/api/add", {url, force_video: !!forceVideo});
+  const r = await api("/api/add", {url, force_video: !!forceVideo, origin: "app"});
   if (r.ok){ input.value = ""; if (r.probing) toast("Fetching video info…"); }
   else toast(r.error || "Could not add that link.");
   poll();
@@ -681,7 +681,10 @@ async function dismissSheet(){
   hideSheet(); poll();
 }
 function renderPending(){
-  const p = state.pending[0];
+  // Only app-pasted links show their quality sheet in the app;
+  // on-video button / right-click probes (origin "page") belong
+  // to the in-page dialog only and must not appear here.
+  const p = state.pending.find(x => x.origin !== "page");
   if (!p){ if (sheetProbeId) hideSheet(); return; }
   if (p.status === "error"){
     if (sheetProbeId !== p.id){ toast(p.error || "Could not fetch that video."); }

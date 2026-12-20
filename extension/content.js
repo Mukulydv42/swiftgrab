@@ -295,7 +295,7 @@
     sheetHTML(`<div class="spin"></div>
       <div class="center sub">Getting qualities…</div>`);
     const resp = await api("POST", "/api/add",
-                           { url, force_video: true });
+                           { url, force_video: true, origin: "page" });
     if (!sheet) return;
     if (!resp.ok || !resp.data || !resp.data.probe_id) {
       sheetHTML(`<div class="err">${resp.needsSetup
@@ -492,8 +492,15 @@
     const fs = document.fullscreenElement;
     const parent = fs || document.body || document.documentElement;
     if (sheet.host.parentNode !== parent) parent.appendChild(sheet.host);
-    const r = sheet.video.getBoundingClientRect();
     const w = 324;
+    if (!sheet.video) {
+      // Right-click dialog: no video anchor — pin top-right.
+      sheet.host.style.left = "auto";
+      sheet.host.style.right = "16px";
+      sheet.host.style.top = "16px";
+      return;
+    }
+    const r = sheet.video.getBoundingClientRect();
     const left = Math.max(8, Math.min(r.right - w - 10,
                                       innerWidth - w - 8));
     sheet.host.style.left = left + "px";
@@ -564,6 +571,21 @@
   addEventListener("resize", queueScan, { passive: true });
   document.addEventListener("fullscreenchange", queueScan);
   queueScan();
+
+  // Right-click menu (background.js) → open the quality dialog
+  // right here on the page, anchored to the page's main video if
+  // there is one, otherwise pinned top-right. Never the app window.
+  try {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (!msg || msg.type !== "swiftgrab-open-sheet" || !msg.url) return;
+      let video = null;
+      for (const v of document.querySelectorAll("video")) {
+        if (visibleRect(v)) { video = v; break; }
+      }
+      openSheet(video, msg.url);
+      sendResponse({ ok: true });
+    });
+  } catch (e) { /* messaging unavailable */ }
 
   // Popup toggle: "Show download button on videos" (default on).
   try {

@@ -133,7 +133,7 @@ async function sendToApp(url, type, quiet) {
     const res = await authedFetch("/add", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, type }),
+      body: JSON.stringify({ url, type, origin: "app" }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
@@ -193,13 +193,40 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
-chrome.contextMenus.onClicked.addListener((info) => {
+const VIDEO_PAGE_RE =
+  /(youtube\.com|youtu\.be|instagram\.com|twitter\.com|x\.com|pinterest\.|reddit\.com|vimeo\.com|tiktok\.com|facebook\.com|twitch\.tv|dailymotion\.com)/i;
+
+// Right-click → quality dialog ON THE PAGE (content.js sheet),
+// never the app window. Falls back to the app only when the page
+// can't host a content script (chrome://, Web Store, PDF viewer…).
+async function openPageSheet(info, tab, url) {
+  if (tab && tab.id != null) {
+    try {
+      const opts = info.frameId != null ? { frameId: info.frameId } : {};
+      const resp = await chrome.tabs.sendMessage(
+        tab.id, { type: "swiftgrab-open-sheet", url }, opts);
+      if (resp && resp.ok) return;
+    } catch (e) { /* no content script in that frame */ }
+    try {
+      const resp = await chrome.tabs.sendMessage(
+        tab.id, { type: "swiftgrab-open-sheet", url },
+        { frameId: 0 });
+      if (resp && resp.ok) return;
+    } catch (e) { /* fall through to app */ }
+  }
+  sendToApp(url, "video", false);
+}
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "swiftgrab-link") {
-    smartSend(info.linkUrl, "auto", false);
+    if (isDirect(info.linkUrl)) directDownload(info.linkUrl, false);
+    else if (VIDEO_PAGE_RE.test(info.linkUrl || ""))
+      openPageSheet(info, tab, info.linkUrl);
+    else smartSend(info.linkUrl, "auto", false);
   } else if (info.menuItemId === "swiftgrab-video") {
     // Right-clicked a <video> with a direct stream? Grab it in Chrome.
     if (info.srcUrl && isDirect(info.srcUrl)) directDownload(info.srcUrl, false);
-    else sendToApp(info.pageUrl, "video", false);
+    else openPageSheet(info, tab, info.pageUrl);
   }
 });
 

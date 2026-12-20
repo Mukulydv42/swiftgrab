@@ -347,7 +347,11 @@ class SwiftGrab:
 
     # ------------------------------------------------------------ adding
     def add(self, url: str, filename: str | None = None,
-            force_video: bool = False) -> dict:
+            force_video: bool = False, origin: str = "app") -> dict:
+        # Dialog routing (v1.8.7): origin="page" (on-video button /
+        # right-click) shows qualities ONLY in the in-page dialog;
+        # origin="app" (link pasted in the app) shows them in the app.
+        origin = "page" if origin == "page" else "app"
         try:
             validate_public_url(url,
                                 allow_private=self.allow_private_urls)
@@ -362,11 +366,11 @@ class SwiftGrab:
                              "Finish or remove some first."}
         os.makedirs(self.download_dir, exist_ok=True)
         if force_video or is_video_page(url):
-            result = self._probe(url)
-            if result.get("ok"):
-                # Right-click / extension sends land here while the
-                # window may be hidden in the tray: bring it forward
-                # so the quality sheet is actually seen.
+            result = self._probe(url, origin=origin)
+            if result.get("ok") and origin == "app":
+                # Pasted in the app: quality sheet lives in the app,
+                # so make sure its window is forward. Page-origin
+                # probes must NOT pop the app window open.
                 self.show_window()
             return result
         self.manager.add(url, self.download_dir,
@@ -374,7 +378,8 @@ class SwiftGrab:
                          allow_private=self.allow_private_urls)
         return {"ok": True}
 
-    def _probe(self, url: str, want_playlist: bool = False) -> dict:
+    def _probe(self, url: str, want_playlist: bool = False,
+               origin: str = "app") -> dict:
         if not HAVE_YTDLP:
             return {"ok": False,
                     "error": "Video support needs yt-dlp:  pip install yt-dlp"}
@@ -387,6 +392,7 @@ class SwiftGrab:
                              "wait a moment."}
         probe_id = secrets.token_hex(8)  # audit L7
         entry = {"id": probe_id, "url": url, "status": "probing",
+                 "origin": "page" if origin == "page" else "app",
                  "info": None, "error": None,
                  "stage": "Contacting the site\u2026",
                  "started_at": time.monotonic()}
@@ -426,7 +432,8 @@ class SwiftGrab:
             entry = self.pending.pop(probe_id, None)
         if not entry:
             return {"ok": False, "error": "That video is no longer pending."}
-        return self._probe(entry["url"], want_playlist=True)
+        return self._probe(entry["url"], want_playlist=True,
+                           origin=entry.get("origin", "app"))
 
     def pick(self, probe_id: str, option_index: int,
              subtitle_lang: str | None = None) -> dict:
@@ -818,6 +825,7 @@ class SwiftGrab:
                               "for Instagram/X, being signed in in "
                               "your browser helps.")
             item = {"id": e["id"], "url": e["url"], "status": e["status"],
+                    "origin": e.get("origin", "app"),
                     "error": e["error"], "info": None,
                     "stage": e.get("stage")}
             if e["info"]:
@@ -1012,7 +1020,9 @@ def make_handler(app: SwiftGrab):
                     if not url.lower().startswith(("http://", "https://")):
                         raise ValueError("bad url")
                     result = app.add(url, data.get("filename") or None,
-                                     force_video=data.get("type") == "video")
+                                     force_video=data.get("type") == "video",
+                                     origin=str(data.get("origin")
+                                                or "page"))
                     self._json(200 if result["ok"] else 400, result)
                 elif path == "/api/add":
                     url = str(data.get("url", "")).strip()
@@ -1022,7 +1032,8 @@ def make_handler(app: SwiftGrab):
                                                   "URLs are supported."})
                         return
                     result = app.add(
-                        url, force_video=bool(data.get("force_video")))
+                        url, force_video=bool(data.get("force_video")),
+                        origin=str(data.get("origin") or "app"))
                     self._json(200 if result["ok"] else 400, result)
                 elif path == "/api/pick":
                     self._json(200, app.pick(
