@@ -274,6 +274,64 @@
       () => closeSheet(true));
   }
 
+  // Instagram page-context extraction. IG gates the app's yt-dlp
+  // probe behind a login, and Edge/Chrome app-bound encryption
+  // makes its cookies unreadable to the app — qualities never
+  // loaded. But this script runs signed-in on instagram.com, so it
+  // can ask IG's own API (same-origin, credentials included) for
+  // the reel's direct CDN URLs and hand those to the app instead.
+  function igShortcode(url) {
+    const m = String(url || "").match(
+      /instagram\.com\/(?:[^/]+\/)?(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/i);
+    return m ? m[1] : null;
+  }
+  function igMediaId(code) {
+    const alpha =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let id = 0n;
+    for (const c of code) id = id * 64n + BigInt(alpha.indexOf(c));
+    return id.toString();
+  }
+  async function igExtract(url) {
+    const code = igShortcode(url);
+    if (!code || !/(^|\.)instagram\.com$/i.test(location.hostname))
+      return null;
+    try {
+      const res = await fetch(
+        "https://www.instagram.com/api/v1/media/" +
+          igMediaId(code) + "/info/",
+        { credentials: "include",
+          headers: { "X-IG-App-ID": "936619743392459",
+                     "X-Requested-With": "XMLHttpRequest" },
+          signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return null;
+      const data = await res.json();
+      let item = (data.items || [])[0];
+      if (!item) return null;
+      if (!item.video_versions && item.carousel_media)
+        item = item.carousel_media.find((c) => c.video_versions) || item;
+      const versions = (item.video_versions || [])
+        .filter((v) => v && /^https:\/\//.test(v.url || ""))
+        .sort((a, b) => (b.height || 0) - (a.height || 0));
+      if (!versions.length) return null;
+      const seen = new Set(), options = [];
+      for (const v of versions) {
+        const h = v.height || 0;
+        if (seen.has(h)) continue;
+        seen.add(h);
+        options.push({ url: v.url, height: h,
+                       label: h ? h + "p MP4" : "Best MP4" });
+      }
+      const caption = item.caption && item.caption.text;
+      return {
+        page_url: url, options,
+        title: (caption || "Instagram video").split("\n")[0].slice(0, 120),
+        uploader: (item.user && item.user.username) || "",
+        duration: item.video_duration || null,
+      };
+    } catch (e) { return null; }
+  }
+
   async function openSheet(video, url) {
     closeSheet(true);
     const host = document.createElement("div");
@@ -294,8 +352,17 @@
     positionSheet();
     sheetHTML(`<div class="spin"></div>
       <div class="center sub">Getting qualities…</div>`);
-    const resp = await api("POST", "/api/add",
-                           { url, force_video: true, origin: "page" });
+    // Instagram: extract direct CDN URLs from the signed-in page
+    // first (fast, no cookie extraction); fall back to the app's
+    // yt-dlp probe if that fails for any reason.
+    let resp = null;
+    const ig = await igExtract(url);
+    if (!sheet) return;
+    if (ig) resp = await api("POST", "/api/direct-probe", ig);
+    if (!sheet) return;
+    if (!resp || !resp.ok || !resp.data || !resp.data.probe_id)
+      resp = await api("POST", "/api/add",
+                       { url, force_video: true, origin: "page" });
     if (!sheet) return;
     if (!resp.ok || !resp.data || !resp.data.probe_id) {
       sheetHTML(`<div class="err">${resp.needsSetup

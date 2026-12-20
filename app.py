@@ -426,6 +426,57 @@ class SwiftGrab:
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True, "probing": True, "probe_id": probe_id}
 
+    def direct_probe(self, data: dict) -> dict:
+        """Ready-made probe from the extension's page-context
+        extraction (Instagram). IG gates yt-dlp behind a login and
+        Edge/Chrome app-bound encryption makes its cookies
+        unreadable to the app, so qualities never loaded; but the
+        content script runs signed-in on instagram.com and can read
+        the reel's direct CDN URLs itself. Only Meta CDN hosts are
+        accepted, each URL public-validated, so this endpoint can't
+        be turned into an arbitrary-download oracle."""
+        import urllib.parse
+        page_url = str(data.get("page_url") or "")
+        raw_options = data.get("options") or []
+        options = []
+        for o in raw_options[:8]:
+            if not isinstance(o, dict):
+                continue
+            url = str(o.get("url") or "")
+            host = (urllib.parse.urlparse(url).hostname or "").lower()
+            if not url.startswith("https://") or not (
+                    host.endswith(".cdninstagram.com")
+                    or host.endswith(".fbcdn.net")):
+                continue
+            try:
+                validate_public_url(
+                    url, allow_private=self.allow_private_urls)
+            except BlockedURLError:
+                continue
+            height = o.get("height")
+            label = str(o.get("label") or
+                        (f"{int(height)}p MP4" if height else "Best MP4"))
+            options.append({"label": label[:60], "selector": "direct",
+                            "size": None, "direct_url": url})
+        if not options:
+            return {"ok": False,
+                    "error": "No direct Instagram video found."}
+        probe_id = secrets.token_hex(8)
+        entry = {"id": probe_id, "url": page_url, "status": "ready",
+                 "origin": "page", "error": None, "stage": None,
+                 "started_at": time.monotonic(),
+                 "info": {
+                     "title": str(data.get("title") or "Instagram video")[:200],
+                     "uploader": str(data.get("uploader") or "")[:100],
+                     "duration": data.get("duration"),
+                     "options": options, "notice": None,
+                     "is_playlist": False, "playlist_available": False,
+                     "is_mix": False, "playlist_count": 0,
+                     "entries": [], "subtitles": []}}
+        with self._lock:
+            self.pending[probe_id] = entry
+        return {"ok": True, "probing": False, "probe_id": probe_id}
+
     def playlist_probe(self, probe_id: str) -> dict:
         """Playlist button: re-probe the same link as a playlist."""
         with self._lock:
@@ -473,6 +524,17 @@ class SwiftGrab:
                         "error": "No downloadable videos in that playlist."}
             return {"ok": True, "id": ids[0], "ids": ids,
                     "count": len(ids)}
+        if opt.get("direct_url"):
+            # Extension-extracted direct CDN file (Instagram): plain
+            # segmented download, no yt-dlp/cookies involved.
+            from engine import safe_filename
+            dl = self.manager.add(
+                opt["direct_url"], self.download_dir,
+                segments=self.segments,
+                filename=safe_filename(info["title"] + ".mp4",
+                                       default="instagram.mp4"),
+                allow_private=self.allow_private_urls)
+            return {"ok": True, "id": dl.id}
         dl = VideoDownload(entry["url"], self.download_dir, info["title"],
                            opt["selector"],
                            audio_only=bool(opt.get("audio_only")),
@@ -1042,6 +1104,9 @@ def make_handler(app: SwiftGrab):
                         subtitle_lang=(str(data["subtitle_lang"])
                                        if data.get("subtitle_lang")
                                        else None)))
+                elif path == "/api/direct-probe":
+                    result = app.direct_probe(data)
+                    self._json(200 if result["ok"] else 400, result)
                 elif path == "/api/playlist":
                     self._json(200, app.playlist_probe(str(data["probe_id"])))
                 elif path == "/api/dismiss":

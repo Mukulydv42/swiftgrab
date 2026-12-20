@@ -239,6 +239,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 const API_ALLOWLIST = {
   "GET /api/state": true,
   "POST /api/add": true,
+  "POST /api/direct-probe": true,
   "POST /api/pick": true,
   "POST /api/playlist": true,
   "POST /api/dismiss": true,

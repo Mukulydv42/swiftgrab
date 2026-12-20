@@ -364,13 +364,26 @@ def clear_cookie_failure_cache() -> None:
         _cookie_failure_cache.clear()
 
 
-def antibot_message(tried: list[str], cookie_notes: list[str]) -> str:
+def antibot_message(tried: list[str], cookie_notes: list[str],
+                    url: str | None = None) -> str:
     """Plain-language anti-bot error saying what was tried + next step."""
-    base = ("The site blocked this download (sign-in / anti-bot "
-            "check). Sign into the site in your browser and retry — "
-            "SwiftGrab uses those cookies automatically. If you're "
-            "on a VPN, turning it off for this site can also help, "
-            "as VPN IPs get flagged.")
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower()
+    if host.endswith("instagram.com") or host.endswith("instagr.am"):
+        # Paste-in-app path: the app can't read Edge/Chrome cookies
+        # (app-bound encryption), but the extension extracts the
+        # reel directly from the signed-in IG page.
+        base = ("Instagram blocked the app's probe (login gate). "
+                "Open this reel in your browser (signed into "
+                "Instagram) and use SwiftGrab's Download button on "
+                "the video — that path reads the video directly "
+                "from the page and works even when pasting the "
+                "link here doesn't.")
+    else:
+        base = ("The site blocked this download (sign-in / anti-bot "
+                "check). Sign into the site in your browser and retry — "
+                "SwiftGrab uses those cookies automatically. If you're "
+                "on a VPN, turning it off for this site can also help, "
+                "as VPN IPs get flagged.")
     if tried:
         names = ", ".join(b.capitalize() for b in tried)
         base += f" (Already retried with your {names} sign-in cookies.)"
@@ -562,7 +575,7 @@ def extract_with_cookie_retry(opts: dict, url: str, download: bool,
                 continue  # still blocked; another browser may vouch
             raise
     if tried or cookie_notes:
-        raise VideoProbeError(antibot_message(tried, cookie_notes)) \
+        raise VideoProbeError(antibot_message(tried, cookie_notes, url)) \
             from first_error
     raise first_error
 
