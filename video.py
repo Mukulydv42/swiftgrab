@@ -237,7 +237,10 @@ _ANTIBOT_NEEDLES = ("sign in to confirm you're not a bot",
                     "login required", "please log in",
                     "rate-limit reached", "rate limit reached",
                     "empty media response", "checkpoint required",
-                    "requested content is not available")
+                    "requested content is not available",
+                    "unable to extract", "requested format is not available",
+                    "no video formats found", "unsupported url",
+                    "no video could be found", "this tweet is unavailable")
 
 
 def is_antibot_error(message: str) -> bool:
@@ -400,7 +403,7 @@ def _combined_selector(selector: str) -> str:
 # bundled yt-dlp against a changed YouTube) can retry/stall far
 # longer, which left the UI spinning forever. The probe runs in a
 # daemon thread so we can give up and say so in plain language.
-PROBE_TIMEOUT_SECONDS = 90
+PROBE_TIMEOUT_SECONDS = 60
 
 
 def _extract_with_timeout(opts: dict, url: str, download: bool,
@@ -501,6 +504,26 @@ def _playlist_options(can_merge: bool) -> list[dict]:
     return opts
 
 
+def normalize_video_url(url: str) -> str:
+    """Canonicalise Instagram reel/post links. Share links arrive as
+    /<user>/reel/<code>/, /reels/<code>/, with ?igsh= tracking, etc.;
+    yt-dlp's extractor only reliably matches /reel/<code>/ and
+    /p/<code>/, so rebuild those and drop tracking params."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return url
+    host = (parsed.hostname or "").lower()
+    if host not in ("instagram.com", "www.instagram.com",
+                    "m.instagram.com", "instagr.am"):
+        return url
+    m = re.search(r"/(reels?|p|tv)/([A-Za-z0-9_-]+)", parsed.path)
+    if not m:
+        return url
+    kind = "reel" if m.group(1).startswith("reel") else m.group(1)
+    return f"https://www.instagram.com/{kind}/{m.group(2)}/"
+
+
 def probe_video(url: str, allow_private: bool = False,
                 want_playlist: bool = False) -> dict:
     """
@@ -515,6 +538,7 @@ def probe_video(url: str, allow_private: bool = False,
     if not HAVE_YTDLP:
         raise VideoProbeError(
             "yt-dlp is not installed. Run:  pip install yt-dlp")
+    url = normalize_video_url(url)
     kind = playlist_kind(url)
     has_video = _has_video_id(url)
     if want_playlist and kind != "playlist":
@@ -528,8 +552,13 @@ def probe_video(url: str, allow_private: bool = False,
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": not playlist_url,
             "extract_flat": "in_playlist" if playlist_url else False,
-            "socket_timeout": 15,
-            "retries": 3, "extractor_retries": 2}
+            "socket_timeout": 10,
+            "retries": 1, "extractor_retries": 1,
+            # IG often lists only combined/DASH formats yt-dlp's
+            # default selector rejects during extraction, surfacing
+            # as "Requested format is not available" before we ever
+            # see the qualities. Probe must not die on format choice.
+            "ignore_no_formats_error": True}
     try:
         info, used_browser = _extract_with_timeout(
             opts, url, download=False)
@@ -673,7 +702,8 @@ class VideoDownload:
                  allow_private: bool = False,
                  subtitle_lang: str | None = None):
         self.id = "v" + secrets.token_hex(8)  # audit L7
-        self.url = validate_public_url(url, allow_private=allow_private)
+        self.url = normalize_video_url(
+            validate_public_url(url, allow_private=allow_private))
         self.dest_dir = dest_dir
         self.selector = selector
         self.audio_only = audio_only
@@ -785,8 +815,18 @@ class VideoDownload:
         if post:
             opts["postprocessors"] = post
         try:
-            info, used_browser = extract_with_cookie_retry(
-                opts, self.url, download=True)
+            try:
+                info, used_browser = extract_with_cookie_retry(
+                    opts, self.url, download=True)
+            except Exception as exc:
+                # Picked selector unavailable on this site (common on
+                # IG/X where formats differ from the probe): fall back
+                # to best single file instead of failing the download.
+                if selector == "best" or "format" not in str(exc).lower():
+                    raise
+                opts = dict(opts, format="best")
+                info, used_browser = extract_with_cookie_retry(
+                    opts, self.url, download=True)
             if used_browser and not self.notice:
                 self.notice = (
                     f"Site asked for a sign-in check — downloaded "

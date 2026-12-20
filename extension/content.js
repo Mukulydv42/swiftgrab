@@ -308,12 +308,25 @@
       return;
     }
     sheet.probeId = resp.data.probe_id;
+    sheet.probeStartedAt = Date.now();
     sheet.poll = setInterval(pollProbe, 600);
     pollProbe();
   }
 
   async function pollProbe() {
     if (!sheet || sheet.picked) return;
+    // Hard client timeout: never sit on "Getting qualities…" forever
+    // (server probe caps at 60s; allow a little slack).
+    if (sheet.probeStartedAt &&
+        Date.now() - sheet.probeStartedAt > 75000) {
+      clearInterval(sheet.poll);
+      api("POST", "/api/dismiss", { probe_id: sheet.probeId });
+      sheetHTML(`<div class="err">Timed out getting the qualities — the site took too long. Try again, or paste the link in the SwiftGrab app.</div>
+        <div class="row"><button class="ghost" id="ok">OK</button></div>`);
+      sheet.root.querySelector("#ok").addEventListener("click",
+        () => closeSheet(false));
+      return;
+    }
     const resp = await api("GET", "/api/state");
     if (!sheet || sheet.picked || !resp.ok) return;
     const p = (resp.data.pending || []).find((x) => x.id === sheet.probeId);
@@ -372,6 +385,7 @@
         return;
       }
       sheet.probeId = r.data.probe_id;
+      sheet.probeStartedAt = Date.now();
       sheetHTML(`<div class="spin"></div><div class="center sub">Fetching playlist…</div>`, "Playlist");
       sheet.poll = setInterval(pollProbe, 600); pollProbe();
     });

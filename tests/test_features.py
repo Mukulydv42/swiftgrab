@@ -143,5 +143,27 @@ with _tf.TemporaryDirectory() as _d:
     check("probe with no options -> error sheet, not blank",
           _sg.pending[_r["probe_id"]]["status"] == "error")
 
+
+# --- v1.8.4: IG canonicalisation, format-error probe, X timeout ---
+for raw, want in (
+    ("https://www.instagram.com/reel/ABC123/?igsh=xyz",
+     "https://www.instagram.com/reel/ABC123/"),
+    ("https://www.instagram.com/some.user/reel/ABC123/",
+     "https://www.instagram.com/reel/ABC123/"),
+    ("https://www.instagram.com/reels/ABC123/",
+     "https://www.instagram.com/reel/ABC123/"),
+    ("https://instagr.am/p/XYZ_9-1/?utm_source=share",
+     "https://www.instagram.com/p/XYZ_9-1/"),
+    ("https://x.com/u/status/123", "https://x.com/u/status/123")):
+    check(f"normalize {raw[:45]}", video.normalize_video_url(raw) == want)
+r, o = probe_mock("https://www.instagram.com/user/reel/ABC/?igsh=z", single)
+check("probe ignores format errors (IG)",
+      o.get("ignore_no_formats_error") is True and r["options"])
+check("probe timeout capped 60s", video.PROBE_TIMEOUT_SECONDS <= 60)
+for msg in ("ERROR: Unable to extract video",
+            "ERROR: Requested format is not available"):
+    check(f"extract failure cookie-retries: {msg[7:30]}",
+          video.is_antibot_error(msg))
+
 print("FAILS:", fails)
 raise SystemExit(1 if fails else 0)
