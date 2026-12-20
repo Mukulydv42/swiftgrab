@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 USER_AGENT = f"SwiftGrab/{VERSION} (+https://example.invalid/swiftgrab)"
 CHUNK = 256 * 1024          # read/write chunk size
 MAX_RETRIES = 4             # per segment

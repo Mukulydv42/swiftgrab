@@ -87,17 +87,56 @@ ALLOWED_HOSTNAMES = {"127.0.0.1", "localhost", "[::1]"}
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}",
                    f"chrome-extension://{EXTENSION_ID}"}
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
-# HERE holds bundled data (ui.html, assets/). In a PyInstaller one-file
-# build __file__ lives in the extraction dir, which is exactly where
-# the spec puts that data. Settings must NOT go there (temp dir,
-# wiped on exit) - frozen builds keep them next to SwiftGrab.exe in the
-# per-user install folder.
+# Bundled data (ui.html, assets/) lives in PyInstaller's one-file
+# extraction dir (sys._MEIPASS) in frozen builds - NOT reliably next
+# to __file__, which broke the UI after the v1.8.0 update
+# ("ui.html missing"). The installer/updater also place ui.html next
+# to SwiftGrab.exe, so that is the fallback. Settings must NOT go in
+# the extraction dir (temp, wiped on exit) - frozen builds keep them
+# next to SwiftGrab.exe in the per-user install folder.
 HERE = os.path.dirname(os.path.abspath(__file__))
 if getattr(sys, "frozen", False):
     INSTALL_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
     INSTALL_DIR = HERE
 SETTINGS_FILE = os.path.join(INSTALL_DIR, "settings.json")
+
+
+def resource_path(*parts: str) -> str | None:
+    """First existing path for a bundled file, or None.
+
+    Order: PyInstaller extraction dir, install folder (installer /
+    updater copies), source folder. Never raises."""
+    roots = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(meipass)
+    roots += [INSTALL_DIR, HERE]
+    seen = set()
+    for root in roots:
+        if root in seen:
+            continue
+        seen.add(root)
+        cand = os.path.join(root, *parts)
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+_RESOURCE_CACHE: dict[str, bytes] = {}
+
+
+def resource_bytes(*parts: str) -> bytes:
+    """Bundled file bytes, cached after first read so a cleaned-up
+    PyInstaller temp dir can never break a running engine."""
+    key = "/".join(parts)
+    if key not in _RESOURCE_CACHE:
+        path = resource_path(*parts)
+        if path is None:
+            raise OSError(f"{key} not found")
+        with open(path, "rb") as fh:
+            _RESOURCE_CACHE[key] = fh.read()
+    return _RESOURCE_CACHE[key]
 
 # ---------------------------------------------------------------- migration
 # SwiftGrab was "Muse DM" up to v1.6.0. On first run with no settings
@@ -880,9 +919,7 @@ def make_handler(app: SwiftGrab):
                 if not self._gate(need_token=False):
                     return
                 try:
-                    with open(os.path.join(HERE, "ui.html"),
-                              encoding="utf-8") as fh:
-                        page = fh.read()
+                    page = resource_bytes("ui.html").decode("utf-8")
                 except OSError:
                     self._json(500, {"ok": False, "error": "ui.html missing"})
                     return
@@ -896,9 +933,8 @@ def make_handler(app: SwiftGrab):
                 if not self._gate(need_token=False):
                     return
                 try:
-                    with open(os.path.join(HERE, "assets", "logo.png"),
-                              "rb") as fh:
-                        self._send(200, fh.read(), "image/png")
+                    self._send(200, resource_bytes("assets", "logo.png"),
+                               "image/png")
                 except OSError:
                     self._json(404, {"ok": False})
             elif path == "/ping":
@@ -1027,7 +1063,9 @@ def _start_tray(app: SwiftGrab):
     except Exception:
         return None
     try:
-        image = Image.open(os.path.join(HERE, "assets", "logo.png"))
+        import io
+        image = Image.open(io.BytesIO(
+            resource_bytes("assets", "logo.png")))
     except Exception:
         return None
 
@@ -1081,9 +1119,9 @@ def _run_window(app: SwiftGrab, url: str) -> bool:
         return False  # cancel the close
 
     window.events.closing += on_closing
-    icon = os.path.join(HERE, "assets", "logo.ico")
+    icon = resource_path("assets", "logo.ico")
     try:
-        webview.start(icon=icon if os.path.isfile(icon) else None)
+        webview.start(icon=icon)
     except TypeError:
         webview.start()
     except Exception:
@@ -1123,6 +1161,13 @@ def main() -> None:
 
     app = SwiftGrab()
     app.restart_args = restart_args
+    # Cache bundled UI now, while the extraction dir definitely
+    # exists; a later temp cleanup must not break the running app.
+    for _parts in (("ui.html",), ("assets", "logo.png")):
+        try:
+            resource_bytes(*_parts)
+        except OSError:
+            pass
     app.start_auto_check()
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(app))
