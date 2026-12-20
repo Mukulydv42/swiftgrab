@@ -110,5 +110,38 @@ try:
     check("mix playlist refused", False)
 except video.VideoProbeError:
     check("mix playlist refused", True)
+
+# --- v1.8.3: IG login gate retries with cookies; probe never stuck ---
+for msg in ("ERROR: [instagram] x: Requested content is not available, "
+            "rate-limit reached or login required",
+            "ERROR: [instagram] x: login required",
+            "ERROR: [instagram] x: Empty media response"):
+    check(f"IG login gate is cookie-retry trigger: {msg[20:50]}",
+          video.is_antibot_error(msg)
+          and video.cookie_retry_allowed("https://www.instagram.com/reel/ABC/"))
+check("IG friendly login msg mentions browser sign-in",
+      "Sign into the site" in video.friendly_error("login required"))
+import app as appmod, tempfile as _tf, time as _time
+with _tf.TemporaryDirectory() as _d:
+    _sg = appmod.SwiftGrab(settings_file=os.path.join(_d, "settings.json"))
+    with patch.object(appmod, "probe_video",
+                      side_effect=RuntimeError("boom")):
+        _r = _sg._probe("https://www.instagram.com/reel/ABC/")
+        for _ in range(50):
+            if _sg.pending[_r["probe_id"]]["status"] != "probing":
+                break
+            _time.sleep(0.05)
+    check("probe exception -> error, never stuck probing",
+          _sg.pending[_r["probe_id"]]["status"] == "error")
+    with patch.object(appmod, "probe_video",
+                      return_value={"title": "x", "options": []}):
+        _r = _sg._probe("https://www.youtube.com/watch?v=x")
+        for _ in range(50):
+            if _sg.pending[_r["probe_id"]]["status"] != "probing":
+                break
+            _time.sleep(0.05)
+    check("probe with no options -> error sheet, not blank",
+          _sg.pending[_r["probe_id"]]["status"] == "error")
+
 print("FAILS:", fails)
 raise SystemExit(1 if fails else 0)

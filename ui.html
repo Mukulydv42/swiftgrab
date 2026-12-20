@@ -700,6 +700,16 @@ function renderPending(){
       <div class="sheet-actions"><button class="btn btn-gray" onclick="dismissSheet()">Cancel</button></div>`);
     return;
   }
+  if (p.status === "ready" && (!p.info || !p.info.options ||
+      !p.info.options.length)){
+    sheetProbeId = p.id;
+    showSheet(`<h2>Couldn't read that video</h2>
+      <p class="sub">No downloadable qualities were found at that link.</p>
+      <div class="sheet-actions">
+        <button class="btn btn-gray" onclick="dismissSheet()">Close</button>
+      </div>`);
+    return;
+  }
   // ready: quality picker
   selectedOption = 0;
   $("#sheet-body").dataset.ready = p.id;
@@ -886,9 +896,19 @@ async function poll(){
   try{
     const res = await fetch("/api/state",
       {headers: {"X-SwiftGrab-Token": API_TOKEN}});
-    state = await res.json();
+    const data = await res.json();
+    // An error payload (401 etc.) must not replace good state:
+    // render() would throw on missing arrays and the quality
+    // sheet would never appear.
+    if (!data || !Array.isArray(data.downloads) ||
+        !Array.isArray(data.pending)) return;
+    state = data;
   }catch(e){ return; }
-  render(); renderPending(); renderSettings();
+  // Each renderer isolated: one throwing must not hide the others
+  // (the quality sheet is renderPending).
+  try{ render(); }catch(e){}
+  try{ renderPending(); }catch(e){}
+  try{ renderSettings(); }catch(e){}
 }
 setFilter("all");
 poll();

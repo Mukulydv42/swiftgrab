@@ -174,8 +174,9 @@ _FRIENDLY_ERRORS = (
      "link, or try the video's own page URL."),
     (("login required", "please log in", "authentication required",
       "members-only", "join this channel"),
-     "This content needs a logged-in account, which SwiftGrab "
-     "doesn't use."),
+     "This content needs a signed-in account. Sign into the site "
+     "in your browser and retry — SwiftGrab will use those "
+     "cookies automatically."),
     (("http error 429", "too many requests", "rate-limit",
       "rate limit"),
      "The site is rate-limiting downloads right now. Wait a few "
@@ -226,7 +227,17 @@ def get_cookie_browser() -> str:
 
 _ANTIBOT_NEEDLES = ("sign in to confirm you're not a bot",
                     "confirm you’re not a bot", "confirm you're not a bot",
-                    "http error 403", "403: forbidden")
+                    "http error 403", "403: forbidden",
+                    # Instagram (and friends) gate most reels behind a
+                    # login even when public: yt-dlp reports these
+                    # instead of a 403. They mean "retry with the
+                    # user's signed-in browser cookies", exactly like
+                    # the anti-bot case - without this, IG downloads
+                    # always failed with "login required".
+                    "login required", "please log in",
+                    "rate-limit reached", "rate limit reached",
+                    "empty media response", "checkpoint required",
+                    "requested content is not available")
 
 
 def is_antibot_error(message: str) -> bool:
@@ -297,10 +308,11 @@ def _is_cookie_error(message: str) -> bool:
 
 def antibot_message(tried: list[str], cookie_notes: list[str]) -> str:
     """Plain-language anti-bot error saying what was tried + next step."""
-    base = ("YouTube blocked this download (anti-bot check). "
-            "If you're on a VPN, turn it off for YouTube and retry — "
-            "VPN IPs get flagged. Signing into YouTube in your "
-            "browser also helps.")
+    base = ("The site blocked this download (sign-in / anti-bot "
+            "check). Sign into the site in your browser and retry — "
+            "SwiftGrab uses those cookies automatically. If you're "
+            "on a VPN, turning it off for this site can also help, "
+            "as VPN IPs get flagged.")
     if tried:
         names = ", ".join(b.capitalize() for b in tried)
         base += f" (Already retried with your {names} sign-in cookies.)"

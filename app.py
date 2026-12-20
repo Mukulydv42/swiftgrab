@@ -362,7 +362,13 @@ class SwiftGrab:
                              "Finish or remove some first."}
         os.makedirs(self.download_dir, exist_ok=True)
         if force_video or is_video_page(url):
-            return self._probe(url)
+            result = self._probe(url)
+            if result.get("ok"):
+                # Right-click / extension sends land here while the
+                # window may be hidden in the tray: bring it forward
+                # so the quality sheet is actually seen.
+                self.show_window()
+            return result
         self.manager.add(url, self.download_dir,
                          segments=self.segments, filename=filename,
                          allow_private=self.allow_private_urls)
@@ -390,10 +396,19 @@ class SwiftGrab:
                 info = probe_video(url,
                                    allow_private=self.allow_private_urls,
                                    want_playlist=want_playlist)
+                if not info or not info.get("options"):
+                    raise VideoProbeError(
+                        "No downloadable qualities found at that link.")
                 entry["info"] = info
                 entry["status"] = "ready"
             except VideoProbeError as exc:
                 entry["error"] = str(exc)
+                entry["status"] = "error"
+            except Exception as exc:  # noqa: BLE001
+                # Never leave an entry stuck in "probing": the quality
+                # sheet would spin forever with no qualities/buttons
+                # (and block every later probe behind pending[0]).
+                entry["error"] = f"Couldn't read that video: {exc}"
                 entry["status"] = "error"
 
         threading.Thread(target=work, daemon=True).start()

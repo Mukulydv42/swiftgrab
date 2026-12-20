@@ -111,6 +111,18 @@
         /\.(mp4|webm|mov|m4v|mkv)(\?|#|$)/i.test(src)) {
       return { url: src, direct: true };
     }
+    // Instagram feed/reels: the page URL is often just / or /reels/
+    // with no post id, so probing it finds nothing. Find the
+    // reel/post link wrapping or near this video first.
+    if (/(^|\.)instagram\.com$/i.test(location.hostname)) {
+      const link = video.closest("a[href*='/reel/'],a[href*='/p/'],a[href*='/tv/']")
+        || video.parentElement?.closest?.("article")
+             ?.querySelector("a[href*='/reel/'],a[href*='/p/'],a[href*='/tv/']");
+      if (link && /^https?:\/\//i.test(link.href))
+        return { url: link.href, direct: false };
+      if (/\/(reel|p|tv)\//.test(location.pathname))
+        return { url: location.href, direct: false };
+    }
     // Blob/MSE player (YouTube etc.) → send the page to the app, which
     // auto-launches. Prefer the top page (watch page, pin, …).
     try {

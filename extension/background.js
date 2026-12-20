@@ -135,7 +135,11 @@ async function sendToApp(url, type, quiet) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, type }),
     });
-    if (!res.ok) throw new Error("app returned " + res.status);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      if (!quiet) notify(data.error || "SwiftGrab couldn't read that link.");
+      return { ok: false, error: data.error };
+    }
     if (!quiet) notify(type === "video"
       ? "Video sent to SwiftGrab — pick a quality in the app."
       : "Download started in SwiftGrab.");
@@ -209,6 +213,7 @@ const API_ALLOWLIST = {
   "GET /api/state": true,
   "POST /api/add": true,
   "POST /api/pick": true,
+  "POST /api/playlist": true,
   "POST /api/dismiss": true,
   "POST /api/action": true,
   "POST /api/open-folder": true,
