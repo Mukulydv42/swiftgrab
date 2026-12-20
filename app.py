@@ -368,7 +368,7 @@ class SwiftGrab:
                          allow_private=self.allow_private_urls)
         return {"ok": True}
 
-    def _probe(self, url: str) -> dict:
+    def _probe(self, url: str, want_playlist: bool = False) -> dict:
         if not HAVE_YTDLP:
             return {"ok": False,
                     "error": "Video support needs yt-dlp:  pip install yt-dlp"}
@@ -388,7 +388,8 @@ class SwiftGrab:
         def work():
             try:
                 info = probe_video(url,
-                                   allow_private=self.allow_private_urls)
+                                   allow_private=self.allow_private_urls,
+                                   want_playlist=want_playlist)
                 entry["info"] = info
                 entry["status"] = "ready"
             except VideoProbeError as exc:
@@ -397,6 +398,14 @@ class SwiftGrab:
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True, "probing": True, "probe_id": probe_id}
+
+    def playlist_probe(self, probe_id: str) -> dict:
+        """Playlist button: re-probe the same link as a playlist."""
+        with self._lock:
+            entry = self.pending.pop(probe_id, None)
+        if not entry:
+            return {"ok": False, "error": "That video is no longer pending."}
+        return self._probe(entry["url"], want_playlist=True)
 
     def pick(self, probe_id: str, option_index: int,
              subtitle_lang: str | None = None) -> dict:
@@ -789,6 +798,8 @@ class SwiftGrab:
                                   if info.get("duration") else "",
                     "notice": info.get("notice"),
                     "is_playlist": bool(info.get("is_playlist")),
+                    "playlist_available": bool(info.get("playlist_available")),
+                    "is_mix": bool(info.get("is_mix")),
                     "playlist_count": info.get("playlist_count") or 0,
                     "subtitles": info.get("subtitles") or [],
                     "options": [{
@@ -989,6 +1000,8 @@ def make_handler(app: SwiftGrab):
                         subtitle_lang=(str(data["subtitle_lang"])
                                        if data.get("subtitle_lang")
                                        else None)))
+                elif path == "/api/playlist":
+                    self._json(200, app.playlist_probe(str(data["probe_id"])))
                 elif path == "/api/dismiss":
                     self._json(200, app.dismiss(str(data["probe_id"])))
                 elif path == "/api/action":

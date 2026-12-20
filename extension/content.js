@@ -336,8 +336,10 @@
           ? " · " + esc(info.uploader) : ""}${info.duration_h
           ? " · " + esc(info.duration_h) : ""}</div>
        <div class="opts">${opts}</div>${subRow}
+       ${info.is_mix ? `<div class="notice">YouTube Mix detected — downloading this video only.</div>` : ""}
+       ${info.playlist_available ? `<div class="row"><button class="ghost" id="playlist">⬇ Playlist — download all videos</button></div>` : ""}
        ${info.notice ? `<div class="notice">${esc(info.notice)}</div>` : ""}
-       <div class="row"><button class="primary" id="go">Download</button></div>`,
+       <div class="row"><button class="primary" id="go">${info.is_playlist ? "Download all" : "Download"}</button></div>`,
       "Choose quality");
     sheet.root.querySelectorAll(".opt").forEach((el) =>
       el.addEventListener("click", () => {
@@ -346,6 +348,21 @@
           o.classList.toggle("sel", o === el));
       }));
     sheet.root.querySelector("#go").addEventListener("click", startDownload);
+    const plBtn = sheet.root.querySelector("#playlist");
+    if (plBtn) plBtn.addEventListener("click", async () => {
+      plBtn.disabled = true; plBtn.textContent = "Fetching playlist…";
+      const r = await api("POST", "/api/playlist", { probe_id: sheet.probeId });
+      if (!sheet) return;
+      if (!r.ok || !r.data || !r.data.probe_id) {
+        sheetHTML(`<div class="err">${esc((r.data && r.data.error) || "Couldn't read that playlist.")}</div>
+          <div class="row"><button class="ghost" id="ok">OK</button></div>`);
+        sheet.root.querySelector("#ok").addEventListener("click", () => closeSheet(false));
+        return;
+      }
+      sheet.probeId = r.data.probe_id;
+      sheetHTML(`<div class="spin"></div><div class="center sub">Fetching playlist…</div>`, "Playlist");
+      sheet.poll = setInterval(pollProbe, 600); pollProbe();
+    });
   }
 
   async function startDownload() {

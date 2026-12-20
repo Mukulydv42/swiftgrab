@@ -86,5 +86,29 @@ with tempfile.TemporaryDirectory() as d:
 check("version compare", ytdlp_update.version_key("2026.12.12")
       > ytdlp_update.version_key("2026.9.1"))
 
-print(f"\n{len(fails)} failures")
-sys.exit(1 if fails else 0)
+
+# --- playlist vs Mix (v1.8.2) ---
+check("mix RD", video.playlist_kind("https://www.youtube.com/watch?v=x&list=RDabc") == "mix")
+check("mix RDMM", video.playlist_kind("https://www.youtube.com/watch?v=x&list=RDMMx") == "mix")
+check("real PL", video.playlist_kind("https://www.youtube.com/watch?v=x&list=PLabc") == "playlist")
+check("album OLAK", video.playlist_kind("https://music.youtube.com/watch?v=x&list=OLAK5uy_x") == "playlist")
+single = {"title": "Song", "uploader": "A", "duration": 10, "formats": [
+    {"height": 720, "vcodec": "avc", "acodec": "mp4a", "filesize": 100}]}
+def probe_mock(url, info, **kw):
+    with patch.object(video, "_extract_with_timeout", return_value=(info, None)) as ex, \
+         patch.object(video, "validate_public_url", lambda u, allow_private=False: u):
+        r = video.probe_video(url, **kw)
+        return r, ex.call_args[0][0]
+r, o = probe_mock("https://www.youtube.com/watch?v=x&list=RDabc", single)
+check("mix shows playing video only", not r["is_playlist"] and r["is_mix"] and not r["playlist_available"] and o["noplaylist"])
+r, o = probe_mock("https://www.youtube.com/watch?v=x&list=PLabc", single)
+check("watch+PL shows video first + playlist button", not r["is_playlist"] and r["playlist_available"] and o["noplaylist"])
+r, o = probe_mock("https://www.youtube.com/watch?v=x&list=PLabc", fake, want_playlist=True)
+check("playlist button probes playlist", r["is_playlist"] and not o["noplaylist"])
+try:
+    probe_mock("https://www.youtube.com/watch?v=x&list=RDabc", fake, want_playlist=True)
+    check("mix playlist refused", False)
+except video.VideoProbeError:
+    check("mix playlist refused", True)
+print("FAILS:", fails)
+raise SystemExit(1 if fails else 0)

@@ -438,10 +438,39 @@ def _subtitle_languages(info: dict) -> list[dict]:
     return out[:40]
 
 
+def playlist_kind(url: str) -> str | None:
+    """'playlist' for a real playlist, 'mix' for a YouTube Mix/radio,
+    else None. Mixes (list=RD..., RDMM..., RDEM...) are auto-generated
+    by YouTube and must never be treated as a downloadable playlist.
+    Real playlists start PL/UU/OL/LL/FL etc. — anything not RD."""
+    parsed = urllib.parse.urlparse(url)
+    q = urllib.parse.parse_qs(parsed.query)
+    list_id = (q.get("list") or [""])[0]
+    host = (parsed.hostname or "").lower()
+    is_yt = host in ("youtube.com", "www.youtube.com", "m.youtube.com",
+                     "music.youtube.com", "youtu.be")
+    if list_id:
+        if is_yt and list_id.upper().startswith("RD"):
+            return "mix"
+        return "playlist"
+    if "/playlist" in parsed.path.lower():
+        return "playlist"
+    return None
+
+
+def _has_video_id(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    q = urllib.parse.parse_qs(parsed.query)
+    if q.get("v"):
+        return True
+    parts = [p for p in parsed.path.split("/") if p]
+    if (parsed.hostname or "").lower() == "youtu.be":
+        return bool(parts)
+    return len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v")
+
+
 def _is_playlist_url(url: str) -> bool:
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    path = urllib.parse.urlparse(url).path.lower()
-    return bool(q.get("list")) or "/playlist" in path
+    return playlist_kind(url) == "playlist"
 
 
 def _playlist_options(can_merge: bool) -> list[dict]:
@@ -460,7 +489,8 @@ def _playlist_options(can_merge: bool) -> list[dict]:
     return opts
 
 
-def probe_video(url: str, allow_private: bool = False) -> dict:
+def probe_video(url: str, allow_private: bool = False,
+                want_playlist: bool = False) -> dict:
     """
     Return {title, uploader, duration, options:[{label, selector, size}]}
     options are quality choices, best first, plus an audio-only option.
@@ -473,7 +503,16 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
     if not HAVE_YTDLP:
         raise VideoProbeError(
             "yt-dlp is not installed. Run:  pip install yt-dlp")
-    playlist_url = _is_playlist_url(url)
+    kind = playlist_kind(url)
+    has_video = _has_video_id(url)
+    if want_playlist and kind != "playlist":
+        raise VideoProbeError(
+            "No proper playlist here — this is a YouTube Mix, "
+            "so only the playing video can be downloaded.")
+    # Playlist only when explicitly asked via the Playlist button,
+    # or when the link is a bare playlist page with no playing video.
+    # A watch link with &list= shows the playing video first.
+    playlist_url = kind == "playlist" and (want_playlist or not has_video)
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": not playlist_url,
             "extract_flat": "in_playlist" if playlist_url else False,
@@ -496,9 +535,11 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
             entry_url = e.get("url") or e.get("webpage_url") or ""
             if entry_url and not entry_url.startswith("http"):
                 entry_url = "https://www.youtube.com/watch?v=" + entry_url
-            if entry_url:
-                entries.append({"url": entry_url,
-                                "title": e.get("title") or "video"})
+            title = e.get("title") or "video"
+            if title in ("[Deleted video]", "[Private video]"):
+                continue
+            if entry_url and entry_url not in {x["url"] for x in entries}:
+                entries.append({"url": entry_url, "title": title})
             if len(entries) >= 100:
                 break
         if len(entries) > 1 or playlist_url:
@@ -515,6 +556,8 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
                 "options": _playlist_options(have_ffmpeg()),
                 "notice": " ".join(notices) or None,
                 "is_playlist": True,
+                "playlist_available": False,
+                "is_mix": False,
                 "playlist_count": len(entries),
                 "entries": entries,
                 "subtitles": [],
@@ -593,6 +636,8 @@ def probe_video(url: str, allow_private: bool = False) -> dict:
         "options": options,
         "notice": " ".join(notices) or None,
         "is_playlist": False,
+        "playlist_available": kind == "playlist" and has_video,
+        "is_mix": kind == "mix",
         "playlist_count": 0,
         "entries": [],
         "subtitles": _subtitle_languages(info),

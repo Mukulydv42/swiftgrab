@@ -725,6 +725,8 @@ function renderPending(){
         ${o.size_h ? `<span class="o-size">~${esc(o.size_h)}</span>` : ""}
       </button>`).join("")}
     </div>${subRow}
+    ${p.info.is_mix ? `<p class="sub" style="color:var(--orange,#e8890c)">YouTube Mix detected — downloading this video only.</p>` : ""}
+    ${p.info.playlist_available ? `<div class="sheet-actions"><button class="btn btn-gray" id="sheet-playlist">⬇ Playlist — download all videos</button></div>` : ""}
     <div class="sheet-actions">
       <button class="btn btn-gray" onclick="dismissSheet()">Cancel</button>
       <button class="btn btn-primary" id="sheet-download">${p.info.is_playlist ? "Download all" : "Download"}</button>
@@ -735,6 +737,14 @@ function renderPending(){
       document.querySelectorAll(".option").forEach(x =>
         x.classList.toggle("selected", x === o));
     }));
+  const plBtn = $("#sheet-playlist");
+  if (plBtn) plBtn.addEventListener("click", async () => {
+    plBtn.disabled = true; plBtn.textContent = "Fetching playlist…";
+    const r = await api("/api/playlist", {probe_id: p.id});
+    if (r && r.probe_id) { sheetProbeId = r.probe_id;
+      $("#sheet-body").dataset.ready = ""; }
+    poll();
+  });
   $("#sheet-download").addEventListener("click", async () => {
     const subBox = $("#sheet-subs"), subLang = $("#sheet-sub-lang");
     const res = await api("/api/pick", {probe_id: p.id,
