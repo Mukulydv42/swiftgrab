@@ -165,5 +165,7 @@ for msg in ("ERROR: Unable to extract video",
     check(f"extract failure cookie-retries: {msg[7:30]}",
           video.is_antibot_error(msg))
 
+check("Reddit auth-required cookie-retries",
+      video.is_antibot_error("Account authentication is required. Use --cookies-from-browser"))
 print("FAILS:", fails)
 raise SystemExit(1 if fails else 0)

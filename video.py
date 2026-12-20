@@ -240,7 +240,9 @@ _ANTIBOT_NEEDLES = ("sign in to confirm you're not a bot",
                     "requested content is not available",
                     "unable to extract", "requested format is not available",
                     "no video formats found", "unsupported url",
-                    "no video could be found", "this tweet is unavailable")
+                    "no video could be found", "this tweet is unavailable",
+                    "account authentication is required",
+                    "authentication is required", "use --cookies")
 
 
 def is_antibot_error(message: str) -> bool:
