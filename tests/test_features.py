@@ -172,5 +172,41 @@ for msg in ("ERROR: Unable to extract video",
 
 check("Reddit auth-required cookie-retries",
       video.is_antibot_error("Account authentication is required. Use --cookies-from-browser"))
+
+# --- v1.8.9: Premiere codec fix — H.264 (avc1) + AAC (mp4a) first,
+# never AV1/VP9-in-MP4 (Premiere imports those as audio-only) ---
+sel = video._premiere_selector(1080)
+check("selector prefers avc1+mp4a first",
+      sel.startswith("bestvideo[height<=1080][vcodec^=avc1]"
+                     "+bestaudio[acodec^=mp4a]"))
+check("selector excludes av01/vp9 mp4 fallback",
+      "[vcodec!*=av01][vcodec!*=vp9]" in sel)
+check("selector keeps any-codec fallback",
+      "/bestvideo[height<=1080]+bestaudio" in sel)
+check("combined selector prefers avc1",
+      video._combined_selector(sel).startswith(
+          "best[height<=1080][vcodec^=avc1]"))
+check("is_h264", video._is_h264("avc1.640028") and video._is_h264("h264")
+      and not video._is_h264("av01.0.08M.08") and not video._is_h264("vp9"))
+check("playlist selectors premiere-safe",
+      all("vcodec^=avc1" in o["selector"]
+          for o in video._playlist_options(True) if not o.get("audio_only")))
+# probe: 2160 AV1-only + 1080 avc1 -> label admits H.264 cap
+mixed = {"title": "T", "uploader": "U", "duration": 10, "formats": [
+    {"height": 2160, "vcodec": "av01.0.12M.08", "acodec": "none",
+     "ext": "mp4", "filesize": 900},
+    {"height": 1080, "vcodec": "avc1.640028", "acodec": "none",
+     "ext": "mp4", "filesize": 500},
+    {"height": None, "vcodec": "none", "acodec": "mp4a.40.2",
+     "ext": "m4a", "filesize": 50}]}
+with patch.object(video, "_extract_with_timeout",
+                  return_value=(mixed, None)), \
+     patch.object(video, "validate_public_url",
+                  lambda u, allow_private=False: u), \
+     patch.object(video, "have_ffmpeg", lambda: True):
+    r = video.probe_video("https://www.youtube.com/watch?v=x")
+top = r["options"][0]
+check("2160 label admits H.264 max 1080p",
+      "H.264 max 1080p" in top["label"] and "vcodec^=avc1" in top["selector"])
 print("FAILS:", fails)
 raise SystemExit(1 if fails else 0)

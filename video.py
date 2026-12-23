@@ -580,17 +580,55 @@ def extract_with_cookie_retry(opts: dict, url: str, download: bool,
     raise first_error
 
 
+def _is_h264(vcodec) -> bool:
+    """True for H.264 codec strings (avc1..., avc, h264)."""
+    v = str(vcodec or "").lower()
+    return v.startswith(("avc", "h264"))
+
+
+def _premiere_selector(height: int) -> str:
+    """Merge selector preferring Premiere-compatible H.264 + AAC.
+
+    YouTube serves AV1 (av01) and VP9 inside .mp4/.webm at the same
+    heights as H.264, and `bestvideo[ext=mp4]` happily picks AV1 —
+    Adobe Premiere Pro then imports the file as audio-only (no video
+    layer) because it cannot decode AV1/VP9 in an MP4. So codec, not
+    container, decides: H.264 (avc1) video + AAC (mp4a) audio first,
+    then any MP4 that is not AV1/VP9, then anything at the height,
+    then the best combined file. The fallback keeps sites with no
+    H.264 stream downloadable instead of failing.
+    """
+    h = int(height)
+    return (
+        f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[acodec^=mp4a]"
+        f"/bestvideo[height<={h}][vcodec^=avc]+bestaudio[ext=m4a]"
+        f"/bestvideo[height<={h}][vcodec^=h264]+bestaudio[ext=m4a]"
+        f"/bestvideo[height<={h}][ext=mp4][vcodec!*=av01][vcodec!*=vp9]"
+        f"+bestaudio[ext=m4a]"
+        f"/bestvideo[height<={h}]+bestaudio"
+        f"/best[height<={h}][vcodec^=avc1]"
+        f"/best[height<={h}]")
+
+
+# Best single combined file, H.264 first (same Premiere reason).
+_BEST_COMBINED = "best[vcodec^=avc1]/best[vcodec^=avc]/best"
+
+
 def _combined_selector(selector: str) -> str:
     """Rewrite a merge selector (video+audio) as combined-only.
 
     Used when ffmpeg is missing: `best` in yt-dlp means the best
     single file that already contains both video and audio, so no
-    merge step is needed. Keeps the requested height cap.
+    merge step is needed. Keeps the requested height cap and still
+    prefers H.264 so the file opens in Premiere.
     """
     match = re.search(r"height<=(\d+)", selector or "")
     if match:
-        return f"best[height<={match.group(1)}]/best"
-    return "best"
+        h = match.group(1)
+        return (f"best[height<={h}][vcodec^=avc1]"
+                f"/best[height<={h}][vcodec^=avc]"
+                f"/best[height<={h}]/best")
+    return _BEST_COMBINED
 
 
 # Hard ceiling for a quality probe. yt-dlp's socket_timeout only
@@ -670,10 +708,8 @@ def _is_playlist_url(url: str) -> bool:
 def _playlist_options(can_merge: bool) -> list[dict]:
     opts = []
     for height in (1080, 720, 480, 360):
-        selector = (f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]"
-                    f"/bestvideo[height<={height}]+bestaudio"
-                    f"/best[height<={height}]") if can_merge else \
-            f"best[height<={height}]/best"
+        selector = _premiere_selector(height) if can_merge else \
+            _combined_selector(f"bestvideo[height<={height}]")
         opts.append({"label": f"Up to {height}p MP4 (all videos)",
                      "selector": selector, "size": None})
     opts.append({"label": "Audio only (MP3, all videos)" if can_merge
@@ -799,9 +835,16 @@ def probe_video(url: str, allow_private: bool = False,
             continue  # video-only stream: needs ffmpeg to add audio
         size = f.get("filesize") or f.get("filesize_approx")
         cur = by_height.get(height)
-        if cur is None or (size or 0) > (cur["size"] or 0):
+        # Estimate from the H.264 stream when one exists at this
+        # height — that is the stream the selector will actually
+        # download (AV1/VP9 sizes would mislead and Premiere can't
+        # read those codecs anyway).
+        h264 = _is_h264(f.get("vcodec"))
+        if cur is None or (h264 and not cur["h264"]) or (
+                h264 == cur["h264"] and (size or 0) > (cur["size"] or 0)):
             by_height[height] = {"height": height, "size": size,
-                                 "fps": f.get("fps"), "ext": f.get("ext")}
+                                 "fps": f.get("fps"), "ext": f.get("ext"),
+                                 "h264": h264}
     # Add best audio size to estimates (merged downloads include audio).
     audio_sizes = [(f.get("filesize") or f.get("filesize_approx") or 0)
                    for f in formats
@@ -809,26 +852,36 @@ def probe_video(url: str, allow_private: bool = False,
                    and f.get("vcodec") in (None, "none")]
     best_audio = max(audio_sizes) if audio_sizes else 0
 
+    # Highest height with a real H.264 stream. Above it (YouTube
+    # 1440p/2160p are AV1/VP9-only) the selector deliberately takes
+    # the best H.264 at or below the cap so Premiere can read the
+    # file — say so in the label instead of promising 2160p.
+    h264_heights = [h for h, it in by_height.items() if it["h264"]]
+    max_h264 = max(h264_heights) if h264_heights else None
+
     options = []
     for height in sorted(by_height, reverse=True):
         item = by_height[height]
+        capped = bool(can_merge and max_h264 and height > max_h264)
         if can_merge:
-            size = (item["size"] + best_audio) if item["size"] else None
-            selector = (f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]"
-                        f"/bestvideo[height<={height}]+bestaudio"
-                        f"/best[height<={height}]")
+            base = by_height[max_h264]["size"] if capped else item["size"]
+            size = (base + best_audio) if base else None
+            selector = _premiere_selector(height)
             ext_label = "MP4"
         else:
             size = item["size"]  # combined file already includes audio
-            selector = f"best[height<={height}]/best"
+            selector = _combined_selector(f"bestvideo[height<={height}]")
             ext_label = (item.get("ext") or "mp4").upper()
         fps = f"{int(item['fps'])}fps " if item.get("fps") else ""
         label = f"{height}p {fps}{ext_label}" + (f"  (~{human_size(size)})"
                                                  if size else "")
+        if capped:
+            label += f"  (H.264 max {max_h264}p for Premiere)"
         options.append({"label": label, "selector": selector,
                         "size": size})
     if not options:  # audio-only source or single combined format
-        options.append({"label": "Best available", "selector": "best",
+        options.append({"label": "Best available",
+                        "selector": _BEST_COMBINED,
                         "size": info.get("filesize")})
     options.append({
         # MP3 extraction is an ffmpeg post-process; without it the
@@ -1001,9 +1054,10 @@ class VideoDownload:
                 # Picked selector unavailable on this site (common on
                 # IG/X where formats differ from the probe): fall back
                 # to best single file instead of failing the download.
-                if selector == "best" or "format" not in str(exc).lower():
+                if selector in ("best", _BEST_COMBINED) or \
+                        "format" not in str(exc).lower():
                     raise
-                opts = dict(opts, format="best")
+                opts = dict(opts, format=_BEST_COMBINED)
                 info, used_browser = extract_with_cookie_retry(
                     opts, self.url, download=True)
             if used_browser and not self.notice:
