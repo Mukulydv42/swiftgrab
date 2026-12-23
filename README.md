@@ -133,6 +133,16 @@ downloads still work but fall back to combined single-file formats
 - **yt-dlp auto-update**: weekly verified check (Settings → Updates)
   so site changes don't break downloads between SwiftGrab releases.
 - Clear errors for unsupported or DRM-protected content.
+- **Native 2K/4K + Premiere-safe 1080p**: 1440p/2160p download at
+  native quality (AV1/VP9, codec shown in the label); 1080p and
+  below prefer H.264 + AAC so Adobe Premiere Pro imports them with
+  a video layer.
+- **Converter** (v1.9.0): convert a downloaded video — or any file
+  you Browse to — to H.264 MP4 (Premiere-safe), H.265 MP4 (smaller),
+  ProRes MOV (editing master), VP9 WebM (web), or extract MP3/WAV
+  audio. Only formats your ffmpeg can actually encode are shown.
+  The converted file lands next to the original; the original is
+  kept.
 
 **Browser extension (Chrome / Edge) — extension-first**
 

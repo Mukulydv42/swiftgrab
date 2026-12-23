@@ -20,7 +20,7 @@
 ; Output: installer\Output\SwiftGrab-Setup.exe
 
 #define MyAppName "SwiftGrab"
-#define MyAppVersion "1.8.9"
+#define MyAppVersion "1.9.0"
 #define MyAppPublisher "SwiftGrab"
 #define ExtId "fdgdbakgppalnmgbofebojpbbelajbfp"
 

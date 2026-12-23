@@ -29,6 +29,9 @@ UI API (used by ui.html):
     POST /api/settings {download_dir?, segments?, max_concurrent?,
                         update_auto_check?}
     POST /api/open-folder
+    POST /api/convert          {path, preset}  start ffmpeg convert
+    POST /api/convert/browse   native file picker for converter
+    POST /api/convert/action   {id, action}    cancel|remove
     POST /api/show                      reveal the app window
     POST /api/update/check              fetch manifest, compare
     POST /api/update/download           download+verify+stage package
@@ -72,9 +75,10 @@ from updater import (DEFAULT_UPDATE_URL, MAX_PACKAGE_BYTES, UpdateError,
                      audit_log, check_manifest, download_package,
                      fetch_manifest, is_newer, latest_backup, rollback,
                      sha256_file, stage_package)
-from video import (COOKIE_SETTINGS, HAVE_YTDLP, VideoDownload,
-                   VideoProbeError, is_video_page, probe_video,
-                   set_cookie_browser)
+from video import (CONVERT_INPUT_EXTS, COOKIE_SETTINGS, HAVE_YTDLP,
+                   ConvertJob, VideoDownload, VideoProbeError,
+                   convert_presets, ffmpeg_path, is_video_page,
+                   probe_video, set_cookie_browser)
 
 PORT = 8765
 MAX_BODY = 64 * 1024        # request-body cap (audit M6)
@@ -254,6 +258,7 @@ class SwiftGrab:
         self._ensure_token()
         # probe_id -> {id, url, status: probing|ready|error, info, error}
         self.pending: dict[str, dict] = {}
+        self.convert_jobs: list[ConvertJob] = []
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------ settings
@@ -621,6 +626,96 @@ class SwiftGrab:
         return {"ok": True}
 
     # ------------------------------------------------------------ updater
+    # ------------------------------------------------------------ converter
+    def convert_sources(self) -> list[dict]:
+        """Downloaded videos ready to convert: completed downloads
+        first, then other media files sitting in the download folder."""
+        seen, out = set(), []
+        for dl in list(self.manager.downloads):
+            path = getattr(dl, "dest_path", None)
+            if dl.status != "complete" or not path:
+                continue
+            if os.path.splitext(path)[1].lower() not in CONVERT_INPUT_EXTS:
+                continue
+            if os.path.isfile(path) and path not in seen:
+                seen.add(path)
+                out.append({"path": path, "filename": dl.filename,
+                            "size_h": human_size(os.path.getsize(path))})
+        try:
+            names = sorted(
+                os.listdir(self.download_dir),
+                key=lambda n: os.path.getmtime(
+                    os.path.join(self.download_dir, n))
+                if os.path.isfile(os.path.join(self.download_dir, n))
+                else 0, reverse=True)
+        except OSError:
+            names = []
+        for name in names:
+            path = os.path.join(self.download_dir, name)
+            if path in seen or not os.path.isfile(path):
+                continue
+            if os.path.splitext(name)[1].lower() not in CONVERT_INPUT_EXTS:
+                continue
+            seen.add(path)
+            out.append({"path": path, "filename": name,
+                        "size_h": human_size(os.path.getsize(path))})
+            if len(out) >= 50:
+                break
+        return out[:50]
+
+    def start_convert(self, data: dict) -> dict:
+        path = str(data.get("path") or "").strip().strip('"')
+        preset = str(data.get("preset") or "h264")
+        if not path:
+            return {"ok": False, "error": "Pick a video first."}
+        try:
+            job = ConvertJob(path, preset)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        with self._lock:
+            self.convert_jobs.append(job)
+            del self.convert_jobs[:-20]  # keep the last 20 jobs
+        job.start()
+        return {"ok": True, "id": job.id,
+                "output_name": job.output_name}
+
+    def browse_convert(self) -> dict:
+        """Native file picker (app window); browser-tab fallback
+        asks the UI for a typed path instead."""
+        if self.window is None:
+            return {"ok": False, "need_path": True,
+                    "error": "Paste the file's full path instead."}
+        try:
+            import webview
+            picked = self.window.create_file_dialog(
+                webview.OPEN_DIALOG,
+                file_types=("Video files (*.mp4;*.mkv;*.webm;*.mov;"
+                            "*.avi;*.m4v;*.ts;*.wmv;*.flv)",
+                            "All files (*.*)"))
+        except Exception:
+            return {"ok": False, "need_path": True,
+                    "error": "Paste the file's full path instead."}
+        if not picked:
+            return {"ok": False, "cancelled": True}
+        path = picked[0] if isinstance(picked, (list, tuple)) else picked
+        return {"ok": True, "path": str(path),
+                "filename": os.path.basename(str(path))}
+
+    def convert_action(self, job_id: str, action: str) -> dict:
+        job = next((j for j in list(self.convert_jobs)
+                    if j.id == job_id), None)
+        if job is None:
+            return {"ok": False, "error": "Convert job not found."}
+        if action == "cancel":
+            job.cancel()
+        elif action == "remove":
+            with self._lock:
+                self.convert_jobs = [j for j in self.convert_jobs
+                                     if j.id != job_id]
+        else:
+            return {"ok": False, "error": f"Unknown action {action!r}."}
+        return {"ok": True}
+
     def update_state(self) -> dict:
         backup = latest_backup(INSTALL_DIR)
         return {"current": VERSION,
@@ -912,6 +1007,18 @@ class SwiftGrab:
             pending.append(item)
         return {"downloads": downloads, "pending": pending,
                 "settings": self.settings(),
+                "converter": {
+                    "ffmpeg": ffmpeg_path() is not None,
+                    "presets": convert_presets(),
+                    "sources": self.convert_sources(),
+                    "jobs": [{
+                        "id": j.id, "filename": j.filename,
+                        "preset_label": j.preset["label"],
+                        "output_name": j.output_name,
+                        "status": j.status, "error": j.error,
+                        "progress": j.progress,
+                    } for j in list(self.convert_jobs)],
+                },
                 "update": self.update_state()}
 
 
@@ -1117,6 +1224,14 @@ def make_handler(app: SwiftGrab):
                 elif path == "/api/settings":
                     result = app.update_settings(data)
                     self._json(200 if result["ok"] else 400, result)
+                elif path == "/api/convert":
+                    result = app.start_convert(data)
+                    self._json(200 if result["ok"] else 400, result)
+                elif path == "/api/convert/browse":
+                    self._json(200, app.browse_convert())
+                elif path == "/api/convert/action":
+                    self._json(200, app.convert_action(
+                        str(data["id"]), str(data["action"])))
                 elif path == "/api/open-folder":
                     self._json(200, app.open_folder())
                 elif path == "/api/show":

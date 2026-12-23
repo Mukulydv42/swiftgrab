@@ -218,6 +218,23 @@
   .update-status.err{color:var(--red)}
   .update-status.ok{color:var(--green)}
   input[type=file].hidden-file{display:none}
+  .conv-source{width:100%;display:flex;align-items:center;gap:10px;
+    text-align:left;padding:11px 18px;font-size:14.5px}
+  .conv-source + .conv-source{border-top:1px solid var(--separator)}
+  .conv-source:hover{background:var(--fill)}
+  .conv-source.selected{background:rgba(0,113,227,.12)}
+  .conv-source .cs-name{flex:1;min-width:0;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;font-weight:500}
+  .conv-source .cs-size{color:var(--secondary);font-size:13px}
+  .conv-preset{width:100%;display:flex;gap:10px;text-align:left;
+    padding:12px 18px;align-items:flex-start}
+  .conv-preset + .conv-preset{border-top:1px solid var(--separator)}
+  .conv-preset:hover{background:var(--fill)}
+  .conv-preset.selected{background:rgba(0,113,227,.12)}
+  .conv-preset b{font-size:15px;font-weight:600;display:block}
+  .conv-preset span{font-size:12.5px;color:var(--secondary);
+    display:block;margin-top:1px;line-height:1.45}
+  .conv-empty{padding:16px 18px;color:var(--secondary);font-size:14px}
 
   /* Sheet (quality picker / dialogs) */
   .scrim{
@@ -305,6 +322,10 @@
   </button>
 
   <div class="nav-label">General</div>
+  <button class="nav-item" id="nav-converter">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13"/><path d="m13 3 4 4-4 4"/><path d="M20 17H7"/><path d="m11 13-4 4 4 4"/></svg>
+    Converter
+  </button>
   <button class="nav-item" id="nav-settings">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
     Settings
@@ -350,6 +371,37 @@
         <h2 id="empty-title">No downloads yet</h2>
         <p id="empty-text">Paste a link above, or right-click any link or video<br>in your browser and choose “Download with SwiftGrab”.</p>
       </div>
+    </section>
+
+    <section id="view-converter" hidden>
+      <div class="group">
+        <h3>1 · Pick a video</h3>
+        <div id="conv-sources"></div>
+        <div class="setting">
+          <div class="s-label"><b>Another file</b>
+            <span id="conv-picked">Browse any video on this computer</span></div>
+          <button class="btn btn-tinted" id="conv-browse">Browse…</button>
+        </div>
+        <div class="setting" id="conv-path-row" hidden>
+          <div class="s-label"><b>File path</b>
+            <span>Paste the full path, e.g. C:\Users\you\Videos\clip.mp4</span></div>
+          <input type="text" id="conv-path" spellcheck="false"
+                 placeholder="Full path to the video file">
+        </div>
+      </div>
+      <div class="group">
+        <h3>2 · Convert to</h3>
+        <div id="conv-presets"></div>
+      </div>
+      <div class="group">
+        <div class="setting">
+          <div class="s-label"><b id="conv-summary">Pick a video and a format</b>
+            <span>Converted file is saved next to the original.
+              The original is kept.</span></div>
+          <button class="btn btn-primary" id="conv-start" disabled>Convert</button>
+        </div>
+      </div>
+      <div id="conv-jobs"></div>
     </section>
 
     <section id="view-settings" hidden>
@@ -536,7 +588,9 @@ function setFilter(f){
   document.querySelectorAll(".nav-item[data-filter]").forEach(b =>
     b.classList.toggle("active", b.dataset.filter === f));
   $("#nav-settings").classList.remove("active");
+  $("#nav-converter").classList.remove("active");
   $("#view-downloads").hidden = false; $("#view-settings").hidden = true;
+  $("#view-converter").hidden = true;
   $("#page-title").textContent = "Downloads";
   $("#page-subtitle").textContent = "Fast, segmented downloads — files and videos.";
   moveThumb(); render();
@@ -553,6 +607,7 @@ $("#nav-settings").addEventListener("click", () => {
   document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
   $("#nav-settings").classList.add("active");
   $("#view-downloads").hidden = true; $("#view-settings").hidden = false;
+  $("#view-converter").hidden = true;
   $("#page-title").textContent = "Settings";
   $("#page-subtitle").textContent = "Tune how SwiftGrab downloads.";
 });
@@ -903,6 +958,124 @@ document.querySelectorAll(".stepper").forEach(st => {
   }));
 });
 
+
+/* ---------- converter ---------- */
+let convPath = "", convPreset = "h264";
+$("#nav-converter").addEventListener("click", () => {
+  view = "converter";
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+  $("#nav-converter").classList.add("active");
+  $("#view-downloads").hidden = true; $("#view-settings").hidden = true;
+  $("#view-converter").hidden = false;
+  $("#page-title").textContent = "Converter";
+  $("#page-subtitle").textContent =
+    "Turn 2K/4K downloads into Premiere-safe H.264 — or H.265, ProRes, VP9, MP3, WAV.";
+  renderConverter();
+});
+$("#conv-browse").addEventListener("click", async () => {
+  const r = await api("/api/convert/browse", {});
+  if (r.ok){
+    convPath = r.path;
+    $("#conv-picked").textContent = r.filename;
+    $("#conv-path-row").hidden = true;
+  } else if (r.need_path){
+    $("#conv-path-row").hidden = false;
+    $("#conv-path").focus();
+  }
+  renderConverter();
+});
+$("#conv-path").addEventListener("input", e => {
+  convPath = e.target.value.trim();
+  renderConverter();
+});
+$("#conv-start").addEventListener("click", async () => {
+  const r = await api("/api/convert", {path: convPath, preset: convPreset});
+  toast(r.ok ? "Converting → " + r.output_name
+             : (r.error || "Could not start conversion."));
+  poll();
+});
+function renderConverter(){
+  if (view !== "converter") return;
+  const conv = state.converter || {presets: [], sources: [], jobs: []};
+  const srcEl = $("#conv-sources");
+  srcEl.innerHTML = conv.sources.length ? "" :
+    '<div class="conv-empty">No downloaded videos yet — download one, ' +
+    'or Browse any file below.</div>';
+  conv.sources.forEach(s => {
+    const b = document.createElement("button");
+    b.className = "conv-source" + (s.path === convPath ? " selected" : "");
+    b.innerHTML = `<span class="cs-name"></span><span class="cs-size"></span>`;
+    b.querySelector(".cs-name").textContent = s.filename;
+    b.querySelector(".cs-name").title = s.path;
+    b.querySelector(".cs-size").textContent = s.size_h || "";
+    b.addEventListener("click", () => {
+      convPath = s.path;
+      $("#conv-picked").textContent = s.filename;
+      renderConverter();
+    });
+    srcEl.appendChild(b);
+  });
+  const preEl = $("#conv-presets");
+  preEl.innerHTML = conv.presets.length ? "" :
+    '<div class="conv-empty">ffmpeg not found — re-run SETUP to ' +
+    'enable converting.</div>';
+  if (conv.presets.length &&
+      !conv.presets.some(p => p.id === convPreset))
+    convPreset = conv.presets[0].id;
+  conv.presets.forEach(p => {
+    const b = document.createElement("button");
+    b.className = "conv-preset" + (p.id === convPreset ? " selected" : "");
+    b.innerHTML = `<span><b></b><span></span></span>`;
+    b.querySelector("b").textContent = p.label;
+    b.querySelector("span span").textContent = p.desc;
+    b.addEventListener("click", () => { convPreset = p.id; renderConverter(); });
+    preEl.appendChild(b);
+  });
+  const preset = conv.presets.find(p => p.id === convPreset);
+  $("#conv-start").disabled = !(convPath && preset);
+  $("#conv-summary").textContent = convPath && preset
+    ? convPath.split(/[\\/]/).pop() + "  →  " + preset.label
+    : "Pick a video and a format";
+  const jobsEl = $("#conv-jobs");
+  jobsEl.innerHTML = "";
+  [...conv.jobs].reverse().forEach(j => {
+    const el = document.createElement("div");
+    el.className = "row";
+    const detail = j.status === "complete"
+      ? `<span class="done">Done</span> · ${esc(j.output_name)}`
+      : j.status === "error"
+      ? `<span class="err">${esc(j.error || "Conversion failed")}</span>`
+      : j.status === "cancelled" ? "Cancelled"
+      : j.status === "queued" ? "Waiting…"
+      : "Converting" + (j.progress !== null
+          ? " · " + Math.round(j.progress * 100) + "%" : "…");
+    el.innerHTML = `
+      <div class="file-icon" style="background:${GRADIENTS.video}">
+        ${ICONS.film}<span class="ext">conv</span></div>
+      <div class="meta"><div class="name"></div>
+        <div class="detail">${detail}</div>
+        <div class="bar ${j.status === "complete" ? "complete" :
+          j.status === "error" ? "error" :
+          j.progress === null && j.status === "converting"
+            ? "indeterminate" : ""}">
+          <i style="width:${((j.progress ?? (j.status === "complete" ? 1 : 0)) * 100)}%"></i>
+        </div></div>
+      <div class="actions">
+        ${["queued", "converting"].includes(j.status)
+          ? `<button class="icon-btn danger" data-cact="cancel" title="Cancel">${ICONS.x}</button>`
+          : `<button class="icon-btn danger" data-cact="remove" title="Remove">${ICONS.trash}</button>`}
+      </div>`;
+    el.querySelector(".name").textContent =
+      j.filename + "  →  " + j.preset_label;
+    el.querySelector("[data-cact]").addEventListener("click", async e => {
+      await api("/api/convert/action",
+                {id: j.id, action: e.currentTarget.dataset.cact});
+      poll();
+    });
+    jobsEl.appendChild(el);
+  });
+}
+
 /* ---------- polling ---------- */
 async function poll(){
   try{
@@ -921,6 +1094,7 @@ async function poll(){
   try{ render(); }catch(e){}
   try{ renderPending(); }catch(e){}
   try{ renderSettings(); }catch(e){}
+  try{ renderConverter(); }catch(e){}
 }
 setFilter("all");
 poll();

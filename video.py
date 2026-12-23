@@ -33,6 +33,7 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -610,6 +611,37 @@ def _premiere_selector(height: int) -> str:
         f"/best[height<={h}]")
 
 
+def _native_selector(height: int) -> str:
+    """Merge selector for the stream's native quality/codec.
+
+    Above 1080p YouTube serves AV1/VP9 only, so forcing H.264 there
+    silently caps 1440p/2160p downloads at 1080p. User direction
+    (v1.9.0): 2K and above download at native quality; converting to
+    H.264 for Premiere is the Converter section's job. Exact-height
+    first so a 2160p pick never settles for a lower stream when the
+    native one exists."""
+    h = int(height)
+    return (f"bestvideo[height={h}]+bestaudio[acodec^=mp4a]"
+            f"/bestvideo[height={h}]+bestaudio"
+            f"/bestvideo[height<={h}]+bestaudio[acodec^=mp4a]"
+            f"/bestvideo[height<={h}]+bestaudio"
+            f"/best[height<={h}]")
+
+
+def _codec_name(vcodec) -> str:
+    """Human codec name for quality labels (AV1, VP9, H.264, ...)."""
+    v = str(vcodec or "").lower()
+    if v.startswith(("av01", "av1")):
+        return "AV1"
+    if v.startswith(("vp09", "vp9")):
+        return "VP9"
+    if v.startswith(("avc", "h264")):
+        return "H.264"
+    if v.startswith(("hev", "hvc", "h265")):
+        return "H.265"
+    return ""
+
+
 # Best single combined file, H.264 first (same Premiere reason).
 _BEST_COMBINED = "best[vcodec^=avc1]/best[vcodec^=avc]/best"
 
@@ -834,17 +866,32 @@ def probe_video(url: str, allow_private: bool = False,
         if not can_merge and f.get("acodec") in (None, "none"):
             continue  # video-only stream: needs ffmpeg to add audio
         size = f.get("filesize") or f.get("filesize_approx")
-        cur = by_height.get(height)
-        # Estimate from the H.264 stream when one exists at this
-        # height — that is the stream the selector will actually
-        # download (AV1/VP9 sizes would mislead and Premiere can't
-        # read those codecs anyway).
-        h264 = _is_h264(f.get("vcodec"))
-        if cur is None or (h264 and not cur["h264"]) or (
-                h264 == cur["h264"] and (size or 0) > (cur["size"] or 0)):
-            by_height[height] = {"height": height, "size": size,
-                                 "fps": f.get("fps"), "ext": f.get("ext"),
-                                 "h264": h264}
+        item = by_height.setdefault(height, {
+            "height": height, "fps": f.get("fps"), "ext": f.get("ext"),
+            "h264_size": None, "native_size": None, "native_codec": "",
+            "native_key": None})
+        if f.get("fps") and (not item["fps"] or f["fps"] > item["fps"]):
+            item["fps"] = f["fps"]
+        # H.264 estimate: at/below 1080p the selector downloads the
+        # H.264 stream (Premiere-safe), so its size is the honest one.
+        if _is_h264(f.get("vcodec")) and (
+                item["h264_size"] is None
+                or (size or 0) > item["h264_size"]):
+            item["h264_size"] = size
+        # Native estimate: above 1080p the selector takes the native
+        # AV1/VP9 stream; remember the biggest one's size + codec so
+        # the label can say "2160p AV1" and size it honestly.
+        # yt-dlp prefers AV1 over VP9 at the same height/fps, so
+        # rank codecs the same way or the label would say VP9 while
+        # the download is AV1.
+        rank = {"AV1": 3, "VP9": 2, "H.265": 1}.get(
+            _codec_name(f.get("vcodec")), 0)
+        key = (f.get("fps") or 0, rank, size or 0)
+        if item["native_key"] is None or key > item["native_key"]:
+            item["native_key"] = key
+            item["native_size"] = size
+            item["native_codec"] = _codec_name(f.get("vcodec"))
+            item["ext"] = f.get("ext")
     # Add best audio size to estimates (merged downloads include audio).
     audio_sizes = [(f.get("filesize") or f.get("filesize_approx") or 0)
                    for f in formats
@@ -852,31 +899,34 @@ def probe_video(url: str, allow_private: bool = False,
                    and f.get("vcodec") in (None, "none")]
     best_audio = max(audio_sizes) if audio_sizes else 0
 
-    # Highest height with a real H.264 stream. Above it (YouTube
-    # 1440p/2160p are AV1/VP9-only) the selector deliberately takes
-    # the best H.264 at or below the cap so Premiere can read the
-    # file — say so in the label instead of promising 2160p.
-    h264_heights = [h for h, it in by_height.items() if it["h264"]]
-    max_h264 = max(h264_heights) if h264_heights else None
-
     options = []
     for height in sorted(by_height, reverse=True):
         item = by_height[height]
-        capped = bool(can_merge and max_h264 and height > max_h264)
-        if can_merge:
-            base = by_height[max_h264]["size"] if capped else item["size"]
+        fps = f"{int(item['fps'])}fps " if item.get("fps") else ""
+        if can_merge and height > 1080:
+            # 2K and above: native quality/codec, no H.264 cap. The
+            # Converter turns it into H.264 for Premiere if needed.
+            base = item["native_size"]
+            size = (base + best_audio) if base else None
+            selector = _native_selector(height)
+            codec = item["native_codec"]
+            label = (f"{height}p {fps}{codec + ' ' if codec else ''}MP4"
+                     + (f"  (~{human_size(size)})" if size else ""))
+        elif can_merge:
+            # 1080p and below: Premiere-safe H.264 + AAC first.
+            base = item["h264_size"] or item["native_size"]
             size = (base + best_audio) if base else None
             selector = _premiere_selector(height)
-            ext_label = "MP4"
+            codec = "H.264" if item["h264_size"] is not None \
+                else item["native_codec"]
+            label = (f"{height}p {fps}{codec + ' ' if codec else ''}MP4"
+                     + (f"  (~{human_size(size)})" if size else ""))
         else:
-            size = item["size"]  # combined file already includes audio
+            size = item["native_size"]  # combined file includes audio
             selector = _combined_selector(f"bestvideo[height<={height}]")
             ext_label = (item.get("ext") or "mp4").upper()
-        fps = f"{int(item['fps'])}fps " if item.get("fps") else ""
-        label = f"{height}p {fps}{ext_label}" + (f"  (~{human_size(size)})"
-                                                 if size else "")
-        if capped:
-            label += f"  (H.264 max {max_h264}p for Premiere)"
+            label = f"{height}p {fps}{ext_label}" + (
+                f"  (~{human_size(size)})" if size else "")
         options.append({"label": label, "selector": selector,
                         "size": size})
     if not options:  # audio-only source or single combined format
@@ -1057,9 +1107,22 @@ class VideoDownload:
                 if selector in ("best", _BEST_COMBINED) or \
                         "format" not in str(exc).lower():
                     raise
-                opts = dict(opts, format=_BEST_COMBINED)
-                info, used_browser = extract_with_cookie_retry(
-                    opts, self.url, download=True)
+                # Retry at the requested height natively before
+                # giving up to best-combined, so a 2160p pick does
+                # not silently collapse to a 720p combined file.
+                m = re.search(r"height=(\d+)|height<=(\d+)", selector)
+                native = _native_selector(
+                    int(m.group(1) or m.group(2))) if m else None
+                try:
+                    if not native or native == selector:
+                        raise exc
+                    opts = dict(opts, format=native)
+                    info, used_browser = extract_with_cookie_retry(
+                        opts, self.url, download=True)
+                except Exception:
+                    opts = dict(opts, format=_BEST_COMBINED)
+                    info, used_browser = extract_with_cookie_retry(
+                        opts, self.url, download=True)
             if used_browser and not self.notice:
                 self.notice = (
                     f"Site asked for a sign-in check — downloaded "
@@ -1136,3 +1199,248 @@ class VideoDownload:
         if self._thread:
             self._thread.join(timeout)
         return self.status
+
+
+# ---------------------------------------------------------------------
+# Converter (v1.9.0): re-encode a local video/audio file with ffmpeg.
+# 2K+ downloads stay native AV1/VP9; this is how they become
+# Premiere-safe H.264 (or H.265 / ProRes / VP9 / MP3 / WAV). Only
+# presets whose encoder actually exists in the installed ffmpeg are
+# offered — checked against `ffmpeg -encoders`, never assumed.
+# ---------------------------------------------------------------------
+
+CONVERT_PRESETS = [
+    {"id": "h264", "label": "H.264 MP4 — Premiere-safe",
+     "desc": "Best for Premiere Pro / editing: opens everywhere.",
+     "encoder": "libx264", "ext": ".mp4", "suffix": " (H.264)",
+     "args": ["-c:v", "libx264", "-preset", "medium", "-crf", "18",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+              "-movflags", "+faststart"]},
+    {"id": "h265", "label": "H.265 / HEVC MP4 — smaller file",
+     "desc": "About half the size of H.264; slower to convert, "
+             "not every editor reads it.",
+     "encoder": "libx265", "ext": ".mp4", "suffix": " (H.265)",
+     "args": ["-c:v", "libx265", "-preset", "medium", "-crf", "20",
+              "-pix_fmt", "yuv420p", "-tag:v", "hvc1",
+              "-c:a", "aac", "-b:a", "192k",
+              "-movflags", "+faststart"]},
+    {"id": "prores", "label": "ProRes 422 HQ MOV — editing master",
+     "desc": "Huge file, silky timeline scrubbing in Premiere / "
+             "DaVinci. For serious edits, not sharing.",
+     "encoder": "prores_ks", "ext": ".mov", "suffix": " (ProRes)",
+     "args": ["-c:v", "prores_ks", "-profile:v", "3",
+              "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]},
+    {"id": "vp9", "label": "VP9 WebM — for the web",
+     "desc": "Small web-friendly file for browsers / uploads; "
+             "Premiere does not read it.",
+     "encoder": "libvpx-vp9", "also": ["libopus"],
+     "ext": ".webm", "suffix": " (VP9)",
+     "args": ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0",
+              "-row-mt", "1", "-c:a", "libopus", "-b:a", "128k"]},
+    {"id": "mp3", "label": "MP3 audio only",
+     "desc": "Extract just the sound as an MP3.",
+     "encoder": "libmp3lame", "ext": ".mp3", "suffix": "",
+     "args": ["-vn", "-c:a", "libmp3lame", "-b:a", "192k"]},
+    {"id": "wav", "label": "WAV audio only",
+     "desc": "Extract just the sound, lossless, for editing.",
+     "encoder": "pcm_s16le", "ext": ".wav", "suffix": "",
+     "args": ["-vn", "-c:a", "pcm_s16le"]},
+]
+
+CONVERT_INPUT_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v",
+                      ".ts", ".wmv", ".flv", ".mp3", ".m4a", ".wav",
+                      ".flac", ".ogg", ".opus"}
+
+_encoder_cache: dict = {}
+
+
+def _ffmpeg_encoders(ff: str) -> set:
+    """Encoder names in this ffmpeg build (cached per binary path)."""
+    if ff in _encoder_cache:
+        return _encoder_cache[ff]
+    names = set()
+    try:
+        out = subprocess.run([ff, "-hide_banner", "-encoders"],
+                             capture_output=True, text=True,
+                             timeout=15).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and len(parts[0]) == 6:
+                names.add(parts[1])
+    except Exception:
+        pass
+    _encoder_cache[ff] = names
+    return names
+
+
+def convert_presets() -> list[dict]:
+    """Presets this machine can actually encode (ffmpeg checked)."""
+    ff = ffmpeg_path()
+    if not ff:
+        return []
+    encoders = _ffmpeg_encoders(ff)
+    return [{k: p[k] for k in ("id", "label", "desc", "ext")}
+            for p in CONVERT_PRESETS
+            if p["encoder"] in encoders
+            and all(e in encoders for e in p.get("also", []))]
+
+
+def _probe_duration(path: str, ff: str) -> float | None:
+    """Media duration in seconds via ffprobe, else ffmpeg -i."""
+    probe = shutil.which("ffprobe")
+    if not probe and os.path.dirname(ff):
+        cand = os.path.join(os.path.dirname(ff),
+                            "ffprobe.exe" if os.name == "nt"
+                            else "ffprobe")
+        probe = cand if os.path.isfile(cand) else None
+    if probe:
+        try:
+            out = subprocess.run(
+                [probe, "-v", "error", "-show_entries",
+                 "format=duration", "-of", "csv=p=0", path],
+                capture_output=True, text=True, timeout=20).stdout
+            return float(out.strip())
+        except Exception:
+            pass
+    try:
+        err = subprocess.run([ff, "-hide_banner", "-i", path],
+                             capture_output=True, text=True,
+                             timeout=20).stderr
+        m = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", err)
+        if m:
+            return (int(m.group(1)) * 3600 + int(m.group(2)) * 60
+                    + float(m.group(3)))
+    except Exception:
+        pass
+    return None
+
+
+def convert_output_path(src: str, preset: dict) -> str:
+    """<stem><suffix><ext> next to the source, never overwriting."""
+    folder = os.path.dirname(os.path.abspath(src))
+    stem = os.path.splitext(os.path.basename(src))[0]
+    base = stem + preset["suffix"]
+    candidate = os.path.join(folder, base + preset["ext"])
+    n = 2
+    while os.path.exists(candidate):
+        candidate = os.path.join(folder, f"{base} ({n}){preset['ext']}")
+        n += 1
+    return candidate
+
+
+class ConvertJob:
+    """One ffmpeg conversion with progress + cancel.
+
+    Same status vocabulary as downloads (queued / converting /
+    complete / error / cancelled) so the UI renders it the same way.
+    The original file is never touched or deleted."""
+
+    _slots = threading.Semaphore(2)  # max 2 encodes at once
+
+    def __init__(self, src: str, preset_id: str):
+        preset = next((p for p in CONVERT_PRESETS
+                       if p["id"] == preset_id), None)
+        if preset is None:
+            raise ValueError(f"Unknown convert preset {preset_id!r}")
+        if not os.path.isfile(src):
+            raise ValueError("That file no longer exists.")
+        if os.path.splitext(src)[1].lower() not in CONVERT_INPUT_EXTS:
+            raise ValueError("That file type can't be converted.")
+        ff = ffmpeg_path()
+        if not ff:
+            raise ValueError("ffmpeg is not installed — re-run SETUP.")
+        encoders = _ffmpeg_encoders(ff)
+        if preset["encoder"] not in encoders or not all(
+                e in encoders for e in preset.get("also", [])):
+            raise ValueError(
+                f"This ffmpeg build has no {preset['encoder']} encoder.")
+        self.id = "c" + secrets.token_hex(8)
+        self.src = os.path.abspath(src)
+        self.preset = preset
+        self.filename = os.path.basename(src)
+        self.output_path = convert_output_path(src, preset)
+        self.output_name = os.path.basename(self.output_path)
+        self.status = "queued"
+        self.error: str | None = None
+        self.progress: float | None = None
+        self._proc: subprocess.Popen | None = None
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+        if self.status == "queued":
+            self.status = "cancelled"
+
+    def wait(self, timeout: float | None = None) -> str:
+        if self._thread:
+            self._thread.join(timeout)
+        return self.status
+
+    def _run(self) -> None:
+        with ConvertJob._slots:
+            if self._cancel.is_set():
+                self.status = "cancelled"
+                return
+            ff = ffmpeg_path()
+            duration = _probe_duration(self.src, ff)
+            self.status = "converting"
+            self.progress = 0.0 if duration else None
+            cmd = [ff, "-hide_banner", "-nostdin", "-y",
+                   "-i", self.src, *self.preset["args"],
+                   "-progress", "pipe:1", "-nostats",
+                   self.output_path]
+            tail: list[str] = []
+            try:
+                self._proc = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True,
+                    **({"creationflags": subprocess.CREATE_NO_WINDOW}
+                       if os.name == "nt" else {}))
+
+                def drain_err():
+                    for line in self._proc.stderr:
+                        tail.append(line.rstrip())
+                        del tail[:-12]
+
+                threading.Thread(target=drain_err, daemon=True).start()
+                for line in self._proc.stdout:
+                    if self._cancel.is_set():
+                        self._proc.terminate()
+                        break
+                    key, _, value = line.strip().partition("=")
+                    if key == "out_time_ms" and duration:
+                        try:
+                            done = int(value) / 1_000_000
+                            self.progress = min(
+                                0.99, max(0.0, done / duration))
+                        except ValueError:
+                            pass
+                rc = self._proc.wait()
+            except Exception as exc:  # noqa: BLE001
+                self.status, self.error = "error", str(exc)
+                return
+            if self._cancel.is_set():
+                self.status = "cancelled"
+                try:
+                    os.remove(self.output_path)  # partial encode
+                except OSError:
+                    pass
+            elif rc == 0 and os.path.isfile(self.output_path):
+                self.progress = 1.0
+                self.status = "complete"
+            else:
+                self.status = "error"
+                self.error = (tail[-1] if tail
+                              else "ffmpeg conversion failed.")
+                try:
+                    os.remove(self.output_path)
+                except OSError:
+                    pass
+

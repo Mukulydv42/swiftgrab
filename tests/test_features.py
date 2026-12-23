@@ -206,7 +206,52 @@ with patch.object(video, "_extract_with_timeout",
      patch.object(video, "have_ffmpeg", lambda: True):
     r = video.probe_video("https://www.youtube.com/watch?v=x")
 top = r["options"][0]
-check("2160 label admits H.264 max 1080p",
-      "H.264 max 1080p" in top["label"] and "vcodec^=avc1" in top["selector"])
+# v1.9.0: 2K+ downloads native (AV1) — no H.264 cap; Converter
+# makes the Premiere-safe copy. 1080p stays H.264-first.
+check("2160 label shows native AV1, no cap",
+      "2160p" in top["label"] and "AV1" in top["label"]
+      and "H.264 max" not in top["label"])
+check("2160 selector is native exact-height",
+      top["selector"].startswith("bestvideo[height=2160]+bestaudio[acodec^=mp4a]"))
+check("native selector fallbacks",
+      "/bestvideo[height<=2160]+bestaudio" in video._native_selector(2160))
+check("codec names", video._codec_name("av01.0.12M.08") == "AV1"
+      and video._codec_name("vp09.00.51.08") == "VP9"
+      and video._codec_name("avc1.640028") == "H.264")
+opt1080 = [o for o in r["options"] if o["label"].startswith("1080p")][0]
+check("1080 label H.264 + premiere selector",
+      "H.264" in opt1080["label"]
+      and "vcodec^=avc1" in opt1080["selector"])
+
+# --- v1.9.0 converter: presets only when encoder exists, output
+# naming never overwrites, original kept ---
+import os as _os, tempfile as _tf
+presets = {p["id"]: p for p in video.CONVERT_PRESETS}
+check("converter presets cover h264/h265/prores/vp9/mp3/wav",
+      set(presets) == {"h264", "h265", "prores", "vp9", "mp3", "wav"})
+check("every preset has one-line desc",
+      all(p.get("desc") for p in presets.values()))
+with _tf.TemporaryDirectory() as td:
+    srcf = _os.path.join(td, "clip.mp4")
+    open(srcf, "wb").write(b"x")
+    out1 = video.convert_output_path(srcf, presets["h264"])
+    check("convert output next to source, new name",
+          out1 == _os.path.join(td, "clip (H.264).mp4"))
+    open(out1, "wb").write(b"y")
+    check("convert output never overwrites",
+          video.convert_output_path(srcf, presets["h264"])
+          == _os.path.join(td, "clip (H.264) (2).mp4"))
+    check("mp3 output ext",
+          video.convert_output_path(srcf, presets["mp3"]).endswith(".mp3"))
+    try:
+        video.ConvertJob(srcf, "nope")
+        check("unknown preset rejected", False)
+    except ValueError:
+        check("unknown preset rejected", True)
+    try:
+        video.ConvertJob(_os.path.join(td, "gone.mp4"), "h264")
+        check("missing file rejected", False)
+    except ValueError:
+        check("missing file rejected", True)
 print("FAILS:", fails)
 raise SystemExit(1 if fails else 0)
